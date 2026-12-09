@@ -9,8 +9,10 @@
   "plugins": [
     {
       "name": "claude-timeline",
-      "description": "Live web dashboard of Claude Code 5h-session usage and per-prompt cost. Captures Anthropic rate-limit headers via a statusLine wrapper; chains transparently through any existing statusLine (e.g. leeguooooo/claude-code-usage-bar).",
-      "author": { "name": "BlazeMV" },
+      "description": "Live web dashboard of Claude Code token usage: current 5h window prompt by prompt, 30-day trend by model and project. Reads Claude Code transcripts; no statusLine, no settings changes.",
+      "author": {
+        "name": "BlazeMV"
+      },
       "category": "productivity",
       "source": "./plugins/claude-timeline",
       "homepage": "https://github.com/BlazeMV/blaze-claude-plugins/tree/main/plugins/claude-timeline"

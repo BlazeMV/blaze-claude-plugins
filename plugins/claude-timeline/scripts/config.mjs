@@ -3,23 +3,26 @@ import os from 'os'
 import path from 'path'
 
 export const CONFIG_PATH = path.join(os.homedir(), '.claude', 'claude-timeline.json')
-export const CACHE_DIR = path.join(os.homedir(), '.cache', 'claude-timeline')
-export const OUR_CACHE = path.join(CACHE_DIR, 'last_stdin.json')
-export const STATUSBAR_CACHE_DIR = path.join(os.homedir(), '.cache', 'claude-statusbar', 'sessions')
+export const CACHE_DIR = process.env.CLAUDE_TIMELINE_CACHE_DIR || path.join(os.homedir(), '.cache', 'claude-timeline')
+export const STORE_PATH = path.join(CACHE_DIR, 'store.json')
+export const SEEN_PATH = path.join(CACHE_DIR, 'seen.tsv')
 export const PID_FILE = path.join(CACHE_DIR, 'server.pid')
 export const PROJECTS_DIR = path.join(os.homedir(), '.claude', 'projects')
-export const SETTINGS_PATH = path.join(os.homedir(), '.claude', 'settings.json')
 
 const DEFAULTS = {
   port: 7373,
-  source: 'auto',
-  downstream_statusline: null,
   refresh_ms: 2000,
+  retention_days: 30,
+  scan_bytes_per_pass: 48 * 1024 * 1024,
+  prompt_text_chars: 200,
 }
+
+const LEGACY_KEYS = ['source', 'downstream_statusline']
 
 export function readConfig() {
   try {
     const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'))
+    for (const k of LEGACY_KEYS) delete raw[k]
     return { ...DEFAULTS, ...raw }
   } catch {
     return { ...DEFAULTS }
@@ -28,7 +31,9 @@ export function readConfig() {
 
 export function writeConfig(cfg) {
   fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true })
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify({ ...DEFAULTS, ...cfg }, null, 2))
+  const out = { ...DEFAULTS, ...cfg }
+  for (const k of LEGACY_KEYS) delete out[k]
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(out, null, 2))
 }
 
 export function ensureCacheDir() {
@@ -36,5 +41,10 @@ export function ensureCacheDir() {
 }
 
 export function ensureConfig() {
-  if (!fs.existsSync(CONFIG_PATH)) writeConfig({})
+  let raw = null
+  try { raw = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')) } catch {}
+  if (!raw) { writeConfig({}); return { migrated: false } }
+  const migrated = LEGACY_KEYS.some(k => k in raw)
+  if (migrated) writeConfig(raw)
+  return { migrated }
 }

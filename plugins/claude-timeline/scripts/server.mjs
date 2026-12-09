@@ -4,43 +4,148 @@ import http from 'http'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { buildSnapshot } from './analyze.mjs'
+import { scanPass } from './scan.mjs'
+import { loadStore, saveStore, pruneStore, addQuotaSample } from './store.mjs'
 import { readConfig, ensureCacheDir, ensureConfig, PID_FILE, CONFIG_PATH } from './config.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const WEB_DIR = path.join(__dirname, '..', 'web')
+const SAVE_EVERY_MS = 15000
+const PRUNE_EVERY_MS = 3600000
+const MAX_BODY = 256 * 1024
 
 ensureCacheDir()
-ensureConfig()
+const { migrated } = ensureConfig()
 const cfg = readConfig()
 const PORT = parseInt(process.env.PORT || cfg.port || 7373, 10)
 const REFRESH_MS = cfg.refresh_ms || 2000
 
+const state = loadStore()
+pruneStore(state, cfg.retention_days)
+
 fs.writeFileSync(PID_FILE, String(process.pid))
 
 const clients = new Set()
-let lastSnapshotJson = null
-let cachedSnapshot = null
+let lastJson = null
+let lastScan = {}
+let lastSave = 0
+let lastPrune = Date.now()
 
-function compute() {
+function tick() {
   try {
-    cachedSnapshot = buildSnapshot()
-    const j = JSON.stringify(cachedSnapshot)
-    if (j !== lastSnapshotJson) {
-      lastSnapshotJson = j
+    lastScan = scanPass(state, cfg)
+  } catch (err) {
+    console.error('[scan]', err.message)
+  }
+  try {
+    const snap = buildSnapshot(state, cfg, lastScan)
+    const j = JSON.stringify(snap)
+    if (j !== lastJson) {
+      lastJson = j
       for (const res of clients) {
         try { res.write(`data: ${j}\n\n`) } catch {}
       }
     }
   } catch (err) {
-    console.error('[snapshot]', err)
+    console.error('[snapshot]', err.message)
+  }
+  const now = Date.now()
+  if (state._dirty && now - lastSave > SAVE_EVERY_MS) {
+    try { saveStore(state); lastSave = now } catch (err) { console.error('[save]', err.message) }
+  }
+  if (now - lastPrune > PRUNE_EVERY_MS) {
+    lastPrune = now
+    try { pruneStore(state, cfg.retention_days) } catch (err) { console.error('[prune]', err.message) }
   }
 }
 
-setInterval(compute, REFRESH_MS)
-compute()
+function windowKey(label) {
+  const l = String(label || '').toLowerCase()
+  if (l.includes('5-hour') || l.includes('5 hour')) return 'five_hour'
+  if (l.includes('all models')) return 'seven_day'
+  if (l.startsWith('weekly')) return 'seven_day_' + l.replace(/^weekly[^a-z0-9]*/i, '').replace(/[^a-z0-9]+/g, '_')
+  return l.replace(/[^a-z0-9]+/g, '_') || 'unknown'
+}
 
-const server = http.createServer((req, res) => {
+function normalizeSample(body) {
+  const t = Date.now()
+  const plan = body?.plan
+  if (plan?.windows?.length) {
+    return {
+      t,
+      source: body.source || 'get_usage',
+      plan: plan.plan || null,
+      windows: plan.windows.map(w => ({
+        key: w.key || windowKey(w.label),
+        label: w.label || w.key || 'limit',
+        pct: typeof w.percentUsed === 'number' ? w.percentUsed : (typeof w.pct === 'number' ? w.pct : null),
+        resetsAt: w.resetsAt ? (typeof w.resetsAt === 'number' ? w.resetsAt : Date.parse(w.resetsAt)) : null,
+      })).filter(w => w.pct != null),
+      credits: plan.extraUsage ? {
+        enabled: !!plan.extraUsage.enabled,
+        pct: plan.extraUsage.percentUsed ?? null,
+        spent: plan.extraUsage.spent ?? null,
+        limit: plan.extraUsage.monthlyLimit ?? null,
+        currency: plan.extraUsage.currency ?? null,
+      } : null,
+    }
+  }
+  const rl = body?.rate_limits
+  if (rl) {
+    const windows = []
+    for (const [key, v] of Object.entries(rl)) {
+      if (!v || typeof v.used_percentage !== 'number') continue
+      windows.push({
+        key,
+        label: key === 'five_hour' ? '5-hour limit' : key === 'seven_day' ? 'Weekly · all models' : key,
+        pct: v.used_percentage,
+        resetsAt: v.resets_at ? v.resets_at * 1000 : null,
+      })
+    }
+    if (windows.length) return { t, source: body.source || 'statusline', plan: null, windows, credits: null }
+  }
+  return null
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', c => {
+      size += c.length
+      if (size > MAX_BODY) { reject(new Error('body too large')); req.destroy(); return }
+      chunks.push(c)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+    req.on('error', reject)
+  })
+}
+
+const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`)
+
+  if (req.method === 'POST' && url.pathname === '/ingest') {
+    try {
+      const raw = await readBody(req)
+      const sample = normalizeSample(JSON.parse(raw))
+      if (!sample) {
+        res.writeHead(400, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ ok: false, error: 'no recognizable quota windows in body' }))
+        return
+      }
+      addQuotaSample(state, sample)
+      saveStore(state)
+      lastSave = Date.now()
+      tick()
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, windows: sample.windows.length, sampledAt: sample.t }))
+    } catch (err) {
+      res.writeHead(400, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error: err.message }))
+    }
+    return
+  }
+
   if (url.pathname === '/') {
     fs.readFile(path.join(WEB_DIR, 'index.html'), (err, body) => {
       if (err) { res.writeHead(500); res.end('index.html missing'); return }
@@ -49,35 +154,53 @@ const server = http.createServer((req, res) => {
     })
     return
   }
+
   if (url.pathname === '/data') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-    res.end(lastSnapshotJson || '{}')
+    res.end(lastJson || '{}')
     return
   }
+
   if (url.pathname === '/stream') {
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-cache',
-      'connection': 'keep-alive',
-      'access-control-allow-origin': '*',
+      connection: 'keep-alive',
     })
-    if (lastSnapshotJson) res.write(`data: ${lastSnapshotJson}\n\n`)
+    if (lastJson) res.write(`data: ${lastJson}\n\n`)
     clients.add(res)
     const ping = setInterval(() => { try { res.write(': ping\n\n') } catch {} }, 25000)
     req.on('close', () => { clearInterval(ping); clients.delete(res) })
     return
   }
+
   res.writeHead(404); res.end('not found')
 })
 
+tick()
+setInterval(tick, REFRESH_MS)
+
+server.on('error', err => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`port ${PORT} is already in use — another claude-timeline server is probably running`)
+    process.exit(1)
+  }
+  console.error('[server]', err.message)
+  process.exit(1)
+})
+
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`claude-timeline server: http://localhost:${PORT}`)
-  console.log(`source: ${cachedSnapshot?.dataSource || 'unknown'}`)
-  console.log(`config: ${CONFIG_PATH} (refresh_ms=${REFRESH_MS})`)
+  console.log(`claude-timeline: http://localhost:${PORT}`)
+  console.log(`config: ${CONFIG_PATH} (refresh_ms=${REFRESH_MS}, retention_days=${cfg.retention_days})`)
+  if (migrated) console.log('config: dropped legacy statusLine keys')
+  if (lastScan.pending) console.log(`backfilling transcripts: ${(lastScan.pending / 1048576).toFixed(0)} MB to go`)
 })
 
 function shutdown() {
-  try { fs.unlinkSync(PID_FILE) } catch {}
+  try { if (state._dirty) saveStore(state) } catch {}
+  try {
+    if (fs.readFileSync(PID_FILE, 'utf8').trim() === String(process.pid)) fs.unlinkSync(PID_FILE)
+  } catch {}
   server.close(() => process.exit(0))
   setTimeout(() => process.exit(0), 500).unref()
 }

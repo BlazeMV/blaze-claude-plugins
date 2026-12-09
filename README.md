@@ -22,15 +22,14 @@ Restart Claude Code (or `/reload-plugins`) after installing.
 
 ### [claude-timeline](./plugins/claude-timeline)
 
-Live web dashboard of your Claude Code 5-hour session usage and per-prompt cost. Pinned to Anthropic's actual rate-limit headers — see exactly which prompt is eating your budget, in real time.
+Live web dashboard of your Claude Code token usage: the current 5-hour window prompt by prompt, plus a 30-day trend by model and project. Built from Claude Code's own transcripts, so it works in the terminal and in the desktop app.
 
-![claude-timeline preview](./plugins/claude-timeline/docs/screenshot-hero.png)
-
-- **Real-time chart** of cumulative usage % and prompt count over the 5h window
-- **Per-prompt cost ranking** in a sortable table
-- **Projected exhaustion time** at current burn rate
-- **Plays nicely** with [`leeguooooo/claude-code-usage-bar`](https://github.com/leeguooooo/claude-code-usage-bar) — chains through any existing statusLine command transparently
-- **Local-only** — no network calls, loopback web server, no data leaves your machine
+- **Current 5h window** — cumulative tokens, prompt markers sized by spend, agent share
+- **Per-prompt breakdown** — input, cache writes (5m vs 1h), cache reads, output, thinking, per model
+- **Subagent tokens** folded into the prompt that spawned them
+- **30-day daily trend** stacked by model or grouped by project
+- **Official quota percentages** (5h, weekly, per-model, credits) when snapshotted, with the sample's age shown
+- **Local-only** — loopback server, no settings changes, no data leaves your machine
 
 ```
 /plugin install claude-timeline@blaze-claude-plugins
