@@ -61,7 +61,7 @@ Server starts, browser opens. The first run backfills 30 days of transcripts; th
 | `scan_bytes_per_pass` | `50331648` | Backfill throughput cap per tick, so the server stays responsive |
 | `prompt_text_chars` | `200` | Prompt text kept per row |
 
-State lives in `~/.cache/claude-timeline/`: `store.json` (rollups, prompts, quota samples), `seen.tsv` (dedupe ids), `index` offsets inside the store. Delete the directory to force a clean rebuild.
+State lives in `~/.cache/claude-timeline/`: `store.json` (rollups, prompts, quota samples, file offsets), `seen.tsv` (dedupe ids), `token` (ingest secret). Delete the directory to force a clean rebuild.
 
 ## Endpoints
 
@@ -70,7 +70,7 @@ State lives in `~/.cache/claude-timeline/`: `store.json` (rollups, prompts, quot
 - `GET /stream` Server-Sent Events, one message per change
 - `POST /ingest` quota snapshot (`get_usage` output, or a `rate_limits` object)
 
-Bound to `127.0.0.1`.
+Bound to `127.0.0.1`. Every request must arrive with a `localhost` / `127.0.0.1` Host header and, if it carries an Origin, the dashboard's own — that blocks DNS-rebinding attempts to read your prompt text from a web page. `/ingest` additionally requires `content-type: application/json` and an `x-timeline-token` header; the token is generated on first run in `~/.cache/claude-timeline/token` (mode 0600), so a page you happen to visit cannot post fake usage numbers into your dashboard.
 
 ## Limits
 

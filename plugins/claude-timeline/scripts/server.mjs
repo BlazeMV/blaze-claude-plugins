@@ -6,7 +6,8 @@ import { fileURLToPath } from 'url'
 import { buildSnapshot } from './analyze.mjs'
 import { scanPass } from './scan.mjs'
 import { loadStore, saveStore, pruneStore, addQuotaSample } from './store.mjs'
-import { readConfig, ensureCacheDir, ensureConfig, PID_FILE, CONFIG_PATH } from './config.mjs'
+import crypto from 'crypto'
+import { readConfig, ensureCacheDir, ensureConfig, ensureToken, PID_FILE, CONFIG_PATH, TOKEN_PATH } from './config.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const WEB_DIR = path.join(__dirname, '..', 'web')
@@ -19,6 +20,27 @@ const { migrated } = ensureConfig()
 const cfg = readConfig()
 const PORT = parseInt(process.env.PORT || cfg.port || 7373, 10)
 const REFRESH_MS = cfg.refresh_ms || 2000
+
+const TOKEN = ensureToken()
+const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, `[::1]:${PORT}`])
+const ALLOWED_ORIGINS = new Set([`http://localhost:${PORT}`, `http://127.0.0.1:${PORT}`, `http://[::1]:${PORT}`])
+
+function sameOrigin(req) {
+  if (!ALLOWED_HOSTS.has(String(req.headers.host || '').toLowerCase())) return false
+  const origin = req.headers.origin
+  if (origin && !ALLOWED_ORIGINS.has(origin.toLowerCase())) return false
+  return true
+}
+
+function tokenOk(req) {
+  const given = req.headers['x-timeline-token']
+  if (typeof given !== 'string' || given.length !== TOKEN.length) return false
+  try {
+    return crypto.timingSafeEqual(Buffer.from(given), Buffer.from(TOKEN))
+  } catch {
+    return false
+  }
+}
 
 const state = loadStore()
 pruneStore(state, cfg.retention_days)
@@ -67,26 +89,28 @@ function windowKey(label) {
   return l.replace(/[^a-z0-9]+/g, '_') || 'unknown'
 }
 
+const str = (v, max = 60) => (typeof v === 'string' ? v.slice(0, max) : null)
+
 function normalizeSample(body) {
   const t = Date.now()
   const plan = body?.plan
   if (plan?.windows?.length) {
     return {
       t,
-      source: body.source || 'get_usage',
-      plan: plan.plan || null,
+      source: str(body.source, 32) || 'get_usage',
+      plan: str(plan.plan, 32),
       windows: plan.windows.map(w => ({
-        key: w.key || windowKey(w.label),
-        label: w.label || w.key || 'limit',
+        key: str(w.key, 48) || windowKey(w.label),
+        label: str(w.label) || str(w.key) || 'limit',
         pct: typeof w.percentUsed === 'number' ? w.percentUsed : (typeof w.pct === 'number' ? w.pct : null),
         resetsAt: w.resetsAt ? (typeof w.resetsAt === 'number' ? w.resetsAt : Date.parse(w.resetsAt)) : null,
       })).filter(w => w.pct != null),
       credits: plan.extraUsage ? {
         enabled: !!plan.extraUsage.enabled,
         pct: plan.extraUsage.percentUsed ?? null,
-        spent: plan.extraUsage.spent ?? null,
-        limit: plan.extraUsage.monthlyLimit ?? null,
-        currency: plan.extraUsage.currency ?? null,
+        spent: str(plan.extraUsage.spent, 24),
+        limit: str(plan.extraUsage.monthlyLimit, 24),
+        currency: str(plan.extraUsage.currency, 8),
       } : null,
     }
   }
@@ -96,13 +120,13 @@ function normalizeSample(body) {
     for (const [key, v] of Object.entries(rl)) {
       if (!v || typeof v.used_percentage !== 'number') continue
       windows.push({
-        key,
+        key: str(key, 48),
         label: key === 'five_hour' ? '5-hour limit' : key === 'seven_day' ? 'Weekly · all models' : key,
         pct: v.used_percentage,
         resetsAt: v.resets_at ? v.resets_at * 1000 : null,
       })
     }
-    if (windows.length) return { t, source: body.source || 'statusline', plan: null, windows, credits: null }
+    if (windows.length) return { t, source: str(body.source, 32) || 'statusline', plan: null, windows, credits: null }
   }
   return null
 }
@@ -124,7 +148,23 @@ function readBody(req) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`)
 
+  if (!sameOrigin(req)) {
+    res.writeHead(403, { 'content-type': 'text/plain' })
+    res.end('forbidden: reach this dashboard as localhost:' + PORT)
+    return
+  }
+
   if (req.method === 'POST' && url.pathname === '/ingest') {
+    if (!String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) {
+      res.writeHead(415, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error: 'content-type must be application/json' }))
+      return
+    }
+    if (!tokenOk(req)) {
+      res.writeHead(401, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: false, error: `missing or bad x-timeline-token header (token file: ${TOKEN_PATH})` }))
+      return
+    }
     try {
       const raw = await readBody(req)
       const sample = normalizeSample(JSON.parse(raw))

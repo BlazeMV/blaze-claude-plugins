@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -7,6 +8,7 @@ export const CACHE_DIR = process.env.CLAUDE_TIMELINE_CACHE_DIR || path.join(os.h
 export const STORE_PATH = path.join(CACHE_DIR, 'store.json')
 export const SEEN_PATH = path.join(CACHE_DIR, 'seen.tsv')
 export const PID_FILE = path.join(CACHE_DIR, 'server.pid')
+export const TOKEN_PATH = path.join(CACHE_DIR, 'token')
 export const PROJECTS_DIR = path.join(os.homedir(), '.claude', 'projects')
 
 const DEFAULTS = {
@@ -38,6 +40,18 @@ export function writeConfig(cfg) {
 
 export function ensureCacheDir() {
   fs.mkdirSync(CACHE_DIR, { recursive: true })
+}
+
+export function ensureToken() {
+  fs.mkdirSync(CACHE_DIR, { recursive: true })
+  try {
+    const existing = fs.readFileSync(TOKEN_PATH, 'utf8').trim()
+    if (existing) return existing
+  } catch {}
+  const token = crypto.randomBytes(24).toString('hex')
+  fs.writeFileSync(TOKEN_PATH, token + '\n', { mode: 0o600 })
+  try { fs.chmodSync(TOKEN_PATH, 0o600) } catch {}
+  return token
 }
 
 export function ensureConfig() {
