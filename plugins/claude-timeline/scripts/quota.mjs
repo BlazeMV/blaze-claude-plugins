@@ -76,20 +76,62 @@ function sampleWindow(sample, key) {
   return (sample.windows || []).find(w => w.key === key) || null
 }
 
+// Two samples inside one window give the cleanest slope: the delta cancels
+// whatever the window already held and whatever usage never reached a prompt.
+// Falling back to pct-since-window-start assumes both are zero, which reads
+// ~45% steep in practice.
 export function calibrate(state, key) {
+  const match = modelMatch(key)
+  const groups = new Map()
+  for (const s of state.quota.samples) {
+    const w = sampleWindow(s, key)
+    if (!w || w.pct == null || !w.resetsAt) continue
+    // resetsAt carries the call's own clock, so one window reads as a
+    // different boundary each sample. Windows are hours apart, so a 10-minute
+    // bucket merges the jitter without merging real windows.
+    const boundary = Math.round(w.resetsAt / 600000)
+    const rows = groups.get(boundary) || []
+    rows.push({ t: s.t, pct: w.pct })
+    groups.set(boundary, rows)
+  }
+
+  const pairs = []
+  for (const rows of groups.values()) {
+    rows.sort((a, b) => a.t - b.t)
+    for (let i = 1; i < rows.length; i++) {
+      const dPct = rows[i].pct - rows[i - 1].pct
+      if (dPct <= 0) continue
+      const dWeight = weightedInRange(state, rows[i - 1].t, rows[i].t, match)
+      if (dWeight <= 0) continue
+      pairs.push({ slope: dPct / dWeight, weight: dPct })
+    }
+  }
+  // Reported percentages are whole numbers, so a 2-point delta carries up to
+  // 50% rounding error. Trust pairs only once they add up, and weight each by
+  // the size of its delta.
+  const totalDelta = pairs.reduce((a, p) => a + p.weight, 0)
+  if (pairs.length && totalDelta >= 5) {
+    const total = totalDelta
+    return {
+      slope: pairs.reduce((a, p) => a + p.slope * p.weight, 0) / total,
+      samples: pairs.length,
+      method: 'pairs',
+    }
+  }
+
   const slopes = []
   for (const s of state.quota.samples) {
     const w = sampleWindow(s, key)
     if (!w || !w.pct || !w.resetsAt) continue
     const start = w.resetsAt - spanMs(key)
     if (s.t <= start) continue
-    const used = weightedInRange(state, start, s.t, modelMatch(key))
+    const used = weightedInRange(state, start, s.t, match)
     if (used <= 0) continue
     slopes.push(w.pct / used)
   }
   if (!slopes.length) return null
   slopes.sort((a, b) => a - b)
-  return { slope: slopes[Math.floor(slopes.length / 2)], samples: slopes.length }
+  return { slope: slopes[Math.floor(slopes.length / 2)], samples: slopes.length, method: 'origin' }
 }
 
 // Weighted tokens per minute over the trailing `lookbackMs`, measured from the
@@ -130,6 +172,7 @@ export function buildQuotaModel(state, now) {
       calibrated: !!cal,
       slope: cal?.slope || null,
       calSamples: cal?.samples || 0,
+      calMethod: cal?.method || null,
       pctNow: w.pct, estimated: false, rolled: false,
       addedToday: null, etaAt: null, pctAtReset: null, ratePctPerHour: null,
     }

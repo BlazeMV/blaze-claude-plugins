@@ -5,10 +5,11 @@ Goal: the live 5h chart reads as "% of the 5-hour limit" with an ETA to hitting 
 ## Decisions
 
 - Limits are not raw-token linear (cache reads are ~99% of raw volume), so cost is a weighted token: `in×1 + c5×1.25 + c1×2 + read×0.1 + out×5`. `think` is a subset of `out`, never added twice.
-- Percent is calibrated, not assumed: each `get_usage` sample gives `(pct, weighted tokens in that window)`, so slope = pct per weighted token. Median of available slopes per window key.
+- Percent is calibrated, not assumed. Preferred slope is `Δpct ÷ Δweighted` between two samples in one window, weighted by delta size and gated on the deltas totalling 5 points, since reported percentages are whole numbers. Below that gate, `pct ÷ tokens-since-window-start`, which measured ~45% steep.
 - Live percent anchors on the last reported pct and extrapolates only the delta since, so a fresh sample snaps the line to truth.
 - Any constant bias in the weighted basis (unattributed background requests) is absorbed by the slope, since calibration and display use the same basis.
 - 5h window uses per-prompt timestamps; weekly windows use daily buckets with model filtering for model-scoped limits.
+- Window boundaries are bucketed to 10 minutes when grouping samples: `resetsAt` carries each call's own clock, so one window otherwise reads as a new boundary every sample.
 - Everything derived is labelled an estimate, with the calibration shown.
 
 ## Steps
