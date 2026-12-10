@@ -1,4 +1,5 @@
 import { tok, addTok, totalTok, dayKey } from './store.mjs'
+import { buildQuotaModel, promptCost, weigh } from './quota.mjs'
 
 const WINDOW_MS = 5 * 3600 * 1000
 
@@ -16,8 +17,16 @@ function fiveHour(sample) {
 function resolveWindow(state, now) {
   const sample = latestQuota(state)
   const fh = fiveHour(sample)
-  if (fh?.resetsAt && fh.resetsAt > now) {
-    return { start: fh.resetsAt - WINDOW_MS, end: fh.resetsAt, source: 'quota sample' }
+  if (fh?.resetsAt) {
+    // Windows are contiguous 5h blocks, so a reset that has already passed
+    // still fixes the boundary of the window we are in now.
+    let end = fh.resetsAt
+    while (end <= now) end += WINDOW_MS
+    return {
+      start: end - WINDOW_MS,
+      end,
+      source: end === fh.resetsAt ? 'quota sample' : 'quota sample (rolled)',
+    }
   }
   return { start: now - WINDOW_MS, end: now, source: 'rolling 5h' }
 }
@@ -63,24 +72,34 @@ function rank(map, limit) {
 export function buildSnapshot(state, cfg, scan = {}) {
   const now = Date.now()
   const win = resolveWindow(state, now)
-  const sample = latestQuota(state)
 
   const prompts = state.prompts
     .filter(p => p.ts >= win.start && p.ts <= win.end)
     .sort((a, b) => a.ts - b.ts)
+
+  const quotaModel = buildQuotaModel(state, now)
+  const fiveHourRow = quotaModel?.windows.find(w => w.key === 'five_hour') || null
+  const slope5h = fiveHourRow?.slope || 0
 
   const liveTok = tok()
   let calls = 0
   const liveModels = {}
   const series = []
   let cumTok = 0
+  let cumWeight = 0
   for (const p of prompts) {
     addTok(liveTok, p.tok)
     calls += p.calls
     for (const [m, n] of Object.entries(p.models)) liveModels[m] = (liveModels[m] || 0) + n
     cumTok += totalTok(p.tok)
-    series.push({ ts: p.ts, cumTok, cumPrompts: series.length + 1 })
+    cumWeight += weigh(p.tok)
+    series.push({ ts: p.ts, cumTok, cumWeight, cumPrompts: series.length + 1 })
   }
+
+  // Pin the curve so its last point equals the anchored estimate; earlier
+  // points then read back from the same slope.
+  const pctOffset = fiveHourRow ? (fiveHourRow.pctNow || 0) - slope5h * cumWeight : 0
+  for (const s of series) s.pct = Math.max(0, pctOffset + slope5h * s.cumWeight)
 
   const days7 = dayKeysBack(7, now).map(d => dayView(state, d))
   const days30 = dayKeysBack(cfg.retention_days, now).map(d => dayView(state, d))
@@ -106,13 +125,7 @@ export function buildSnapshot(state, cfg, scan = {}) {
       bytesIndexed: state.stats.bytesIndexed,
       backfilling: (scan.pending || 0) > 0,
     },
-    quota: sample ? {
-      sampledAt: sample.t,
-      source: sample.source,
-      windows: sample.windows || [],
-      credits: sample.credits || null,
-      plan: sample.plan || null,
-    } : null,
+    quota: quotaModel,
     live: {
       tok: liveTok,
       total: totalTok(liveTok),
@@ -121,12 +134,16 @@ export function buildSnapshot(state, cfg, scan = {}) {
       models: rank(liveModels, 6),
       agentTotal: prompts.reduce((s, p) => s + totalTok(p.agentTok), 0),
       series,
+      pctNow: fiveHourRow?.pctNow ?? null,
+      pctStart: series.length ? Math.max(0, pctOffset) : (fiveHourRow?.pctNow ?? 0),
       prompts: prompts.map(p => ({
         ts: p.ts, text: p.text, project: p.project,
         calls: p.calls, agentCalls: p.agentCalls,
         total: totalTok(p.tok), agentTotal: totalTok(p.agentTok),
         tok: p.tok,
         models: p.models,
+        pct5h: slope5h ? slope5h * weigh(p.tok) : null,
+        cost: promptCost(quotaModel, p),
       })),
     },
     today: { total: today.total, calls: today.calls, prompts: today.prompts, unattributed: today.unattributed },

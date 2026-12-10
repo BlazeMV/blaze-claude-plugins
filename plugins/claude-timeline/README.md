@@ -4,7 +4,7 @@ Live web dashboard of your Claude Code token usage: the current 5-hour window pr
 
 ## What it shows
 
-- **Current 5h window**: cumulative tokens, prompt markers sized by spend, api calls, agent share
+- **Current 5h window**: percent of the 5-hour limit with the ceiling drawn in, a projection to where your current rate crosses it, and prompt markers sized by the share of the limit each one ate
 - **Per-prompt detail**: input / cache write (5m vs 1h) / cache read / output / thinking, plus web search and fetch counts, per model
 - **Subagent tokens** folded into the prompt that spawned them, with the agent share called out separately
 - **Daily tokens** for 30 days, stacked by model or grouped by project
@@ -47,7 +47,9 @@ Server starts, browser opens. The first run backfills 30 days of transcripts; th
 
 **Tokens** are read from `~/.claude/projects/**/*.jsonl`, including `<session>/subagents/agent-*.jsonl`. Every assistant message's `usage` block is counted once, deduped by API message id, and attributed to the prompt that caused it by walking the transcript's parent-uuid chain. Subagent calls carry no link back to the parent turn, so they are attributed by timestamp within the parent session. Background requests with no originating prompt (title generation, classifiers) are counted in the daily totals and reported separately as unattributed.
 
-**Quota percentages** cannot be polled: Claude Code exposes no usage subcommand, hook payloads carry no rate limits, and OpenTelemetry exports tokens and cost but no limit percentages. So `/claude-timeline:timeline` asks the session for them once and posts them to the server. The dashboard shows how old that sample is and hides the row when there is none. When a sample is fresh, the 5h window is aligned to Anthropic's actual reset time rather than a rolling five hours.
+**Quota percentages** cannot be polled: Claude Code exposes no usage subcommand, hook payloads carry no rate limits, and OpenTelemetry exports tokens and cost but no limit percentages. So `/claude-timeline:timeline` asks the session for them once and posts them to the server. The dashboard shows how old that sample is and hides the row when there is none. When a sample is fresh, the 5h window is aligned to Anthropic's actual reset time rather than a rolling five hours; once it expires the boundary rolls forward in 5-hour blocks.
+
+**Limit percentages between samples are estimated.** Raw tokens do not map to a limit (cache reads are ~99% of volume but cost little), so each sample is paired with the weighted tokens spent in its window — `in×1 + 5m-write×1.25 + 1h-write×2 + cache-read×0.1 + output×5` — to derive percent per weighted token. The live figure anchors on the last reported percentage and extrapolates only what you have spent since, so taking a fresh sample snaps it back to truth. Any constant bias in the basis, such as background requests that belong to no prompt, is absorbed by the calibration. Weekly limits use the same method over daily buckets, filtered by model for the model-scoped ones.
 
 ## Config
 

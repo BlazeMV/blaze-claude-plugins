@@ -13,12 +13,12 @@ Goal: the live 5h chart reads as "% of the 5-hour limit" with an ETA to hitting 
 
 ## Steps
 
-- [ ] `scripts/quota.mjs`: weighting, per-key window spans, model filters, weighted-tokens-in-range, slope calibration, burn rate, ETA.
-- [ ] `analyze.mjs`: add a `quotaModel` block per window (sampled pct, estimated now, added today, ETA, pct at reset, calibration) and per-prompt limit cost.
-- [ ] Live chart on a 0-100% axis: ceiling at 100%, prompt markers sized by their share of the limit, dashed projection to the crossing or to reset.
-- [ ] Weekly chips: today's contribution and projected pct at reset for all-models and each model-scoped limit.
-- [ ] Fall back to the token chart when no sample has ever been taken.
-- [ ] Verify against live data; confirm a fresh sample snaps the estimate.
+- [x] `scripts/quota.mjs`: weighting, per-key window spans, model filters, weighted-tokens-in-range, slope calibration, burn rate, ETA.
+- [x] `analyze.mjs`: add a `quotaModel` block per window (sampled pct, estimated now, added today, ETA, pct at reset, calibration) and per-prompt limit cost.
+- [x] Live chart on a 0-100% axis: ceiling at 100%, prompt markers sized by their share of the limit, dashed projection to the crossing or to reset.
+- [x] Weekly chips: today's contribution and projected pct at reset for all-models and each model-scoped limit.
+- [x] Fall back to the token chart when no sample has ever been taken.
+- [x] Verify against live data; confirm a fresh sample snaps the estimate.
 
 ## Done criteria
 

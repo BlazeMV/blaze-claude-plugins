@@ -48,10 +48,11 @@ tr:hover{background:var(--chip)}
 <header id="header">
   <div class="row">
     <h1><span class="live-dot" id="dot"></span>Claude timeline</h1>
-    <span class="stat">5h window: <b class="big" id="s-tok">—</b></span>
+    <span class="stat">5h limit: <b class="big" id="s-pct">—</b></span>
+    <span class="stat" id="s-eta-wrap">→ <b id="s-eta">—</b></span>
+    <span class="stat">tokens <b id="s-tok">—</b></span>
     <span class="stat">prompts <b id="s-prompts">—</b></span>
     <span class="stat">api calls <b id="s-calls">—</b></span>
-    <span class="stat">output <b id="s-out">—</b></span>
     <span class="stat">agents <b id="s-agent">—</b></span>
     <span class="stat">resets <b id="s-ends">—</b> (<b id="s-left">—</b> left)</span>
     <span class="stat" style="margin-left:auto;font-size:11px" id="s-updated">connecting…</span>
@@ -63,10 +64,11 @@ tr:hover{background:var(--chip)}
   <div class="panel">
     <h2>Current 5h window</h2>
     <div class="legend">
-      <span><span class="sw" style="background:var(--line1)"></span>cumulative tokens</span>
+      <span><span class="sw" style="background:var(--line1)"></span><b id="lg-main">% of 5h limit</b></span>
+      <span><span class="sw" style="background:var(--bad)"></span>limit</span>
+      <span><span class="sw" style="background:var(--warn)"></span>projected at this rate</span>
       <span><span class="sw" style="background:var(--line2)"></span>cumulative prompts</span>
-      <span><span class="sw" style="background:var(--accent);border-radius:50%"></span>prompt (size = tokens)</span>
-      <span><span class="sw" style="background:var(--warn)"></span>now</span>
+      <span><span class="sw" style="background:var(--accent);border-radius:50%"></span>prompt (size = share of limit)</span>
     </div>
     <svg id="live" viewBox="0 0 1000 320"></svg>
   </div>
@@ -141,10 +143,26 @@ window.addEventListener('mousemove', e => { if (tip.style.display === 'block') m
 
 function renderHeader() {
   const L = D.live
+  const fh = fiveHour()
+  const pctEl = document.getElementById('s-pct')
+  pctEl.textContent = fh ? fmtPct(L.pctNow ?? fh.pct) : '—'
+  pctEl.style.color = (L.pctNow ?? 0) >= 85 ? 'var(--bad)' : (L.pctNow ?? 0) >= 60 ? 'var(--warn)' : 'var(--accent)'
+  const etaEl = document.getElementById('s-eta')
+  const etaWrap = document.getElementById('s-eta-wrap')
+  if (fh?.etaAt) {
+    etaEl.textContent = `hits 100% at ${fmtClock(fh.etaAt)} (${fmtDur(fh.etaAt - D.generatedAt)})`
+    etaEl.style.color = 'var(--bad)'
+    etaWrap.style.display = ''
+  } else if (fh?.pctAtReset != null) {
+    etaEl.textContent = `${fmtPct(fh.pctAtReset)} by reset at this rate`
+    etaEl.style.color = 'var(--muted)'
+    etaWrap.style.display = ''
+  } else {
+    etaWrap.style.display = 'none'
+  }
   document.getElementById('s-tok').textContent = fmtTok(L.total)
   document.getElementById('s-prompts').textContent = L.promptCount
   document.getElementById('s-calls').textContent = L.calls
-  document.getElementById('s-out').textContent = fmtTok(L.tok.out)
   document.getElementById('s-agent').textContent = L.total ? Math.round(L.agentTotal / L.total * 100) + '%' : '—'
   document.getElementById('s-ends').textContent = fmtClock(D.window.end)
   document.getElementById('s-left').textContent = fmtDur(D.window.end - D.generatedAt)
@@ -154,18 +172,29 @@ function renderHeader() {
   clear(q)
   if (D.quota) {
     for (const w of D.quota.windows) {
+      const shown = w.pctNow ?? w.pct
       const div = document.createElement('div')
-      div.className = 'q' + (w.pct >= 85 ? ' bad' : w.pct >= 60 ? ' warn' : '')
+      div.className = 'q' + (shown >= 85 ? ' bad' : shown >= 60 ? ' warn' : '')
       const lbl = document.createElement('span'); lbl.className = 'lbl'; lbl.textContent = w.label
-      const pct = document.createElement('span'); pct.className = 'pct'; pct.textContent = w.pct + '%'
+      const pct = document.createElement('span'); pct.className = 'pct'
+      pct.textContent = fmtPct(shown) + (w.estimated ? ' est' : '')
       const meter = document.createElement('div'); meter.className = 'meter'
-      const fill = document.createElement('i'); fill.style.width = Math.min(100, w.pct) + '%'
+      const fill = document.createElement('i'); fill.style.width = Math.min(100, shown) + '%'
       meter.appendChild(fill)
       div.appendChild(lbl); div.appendChild(pct); div.appendChild(meter)
-      if (w.resetsAt) {
-        const rst = document.createElement('div'); rst.className = 'rst'
-        rst.textContent = 'resets in ' + fmtDur(w.resetsAt - D.generatedAt)
-        div.appendChild(rst)
+
+      const lines = []
+      if (w.estimated) lines.push(`${w.pct}% sampled ${fmtDur(D.generatedAt - w.sampledAt)} ago`)
+      if (w.addedToday != null && w.addedToday >= 0.05) lines.push(`+${fmtPct(w.addedToday)} today`)
+      if (w.etaAt) lines.push(`full in ${fmtDur(w.etaAt - D.generatedAt)}`)
+      else if (w.pctAtReset != null && w.pctAtReset > shown + 0.5) lines.push(`${fmtPct(w.pctAtReset)} by reset`)
+      const resetsIn = w.resetsAt ? 'resets in ' + fmtDur(w.resetsAt - D.generatedAt) : null
+      if (resetsIn) lines.push(resetsIn)
+      for (const text of lines) {
+        const r = document.createElement('div'); r.className = 'rst'
+        if (w.etaAt && text.startsWith('full in')) r.style.color = 'var(--bad)'
+        r.textContent = text
+        div.appendChild(r)
       }
       q.appendChild(div)
     }
@@ -182,7 +211,11 @@ function renderHeader() {
 
   const notes = []
   notes.push(`window: ${D.window.source}`)
-  if (D.quota) notes.push(`quota sampled ${fmtDur(D.generatedAt - D.quota.sampledAt)} ago via ${D.quota.source}`)
+  if (D.quota) {
+    notes.push(`quota sampled ${fmtDur(D.generatedAt - D.quota.sampledAt)} ago via ${D.quota.source}`)
+    const fhw = fiveHour()
+    if (fhw?.calibrated) notes.push(`limit % estimated from ${fhw.calSamples} sample${fhw.calSamples > 1 ? 's' : ''} — re-run /claude-timeline:timeline to re-anchor`)
+  }
   else notes.push('no quota sample yet — run /claude-timeline:timeline to take one')
   if (D.today.unattributed) notes.push(`${fmtTok(D.today.unattributed)} today not tied to a prompt (background requests)`)
   const note = document.getElementById('note')
@@ -193,17 +226,34 @@ function renderHeader() {
   }
 }
 
+function fiveHour() {
+  return D.quota?.windows?.find(w => w.key === 'five_hour') || null
+}
+
+function fmtPct(v) {
+  if (v == null) return '—'
+  return (v < 10 ? v.toFixed(1) : Math.round(v)) + '%'
+}
+
 function renderLive() {
   const svg = document.getElementById('live')
   clear(svg)
   const W = 1000, H = 320, PAD = { l: 62, r: 54, t: 16, b: 30 }
+  const fh = fiveHour()
+  const pctMode = !!(fh && fh.slope)
+  document.getElementById('lg-main').textContent = pctMode ? '% of 5h limit' : 'cumulative tokens'
+
   const x0 = D.window.start, x1 = D.window.end
   const xs = ts => PAD.l + (ts - x0) / (x1 - x0) * (W - PAD.l - PAD.r)
   const pts = D.live.series
-  const maxTok = Math.max(1, D.live.total * 1.15)
   const maxPr = Math.max(1, D.live.promptCount * 1.2)
-  const y1 = v => H - PAD.b - v / maxTok * (H - PAD.t - PAD.b)
   const y2 = v => H - PAD.b - v / maxPr * (H - PAD.t - PAD.b)
+
+  const peak = pctMode ? Math.max(100, D.live.pctNow || 0, fh.pctAtReset || 0) : 0
+  const maxMain = pctMode ? peak * 1.12 : Math.max(1, D.live.total * 1.15)
+  const y1 = v => H - PAD.b - v / maxMain * (H - PAD.t - PAD.b)
+  const mainAt = s => pctMode ? s.pct : s.cumTok
+  const mainNow = pctMode ? (D.live.pctNow || 0) : D.live.total
 
   for (let t = Math.ceil(x0 / 1800000) * 1800000; t <= x1; t += 1800000) {
     const x = xs(t)
@@ -214,31 +264,66 @@ function renderLive() {
   for (let i = 0; i <= 4; i++) {
     const y = PAD.t + i * (H - PAD.t - PAD.b) / 4
     el('line', { x1: PAD.l, y1: y, x2: W - PAD.r, y2: y, stroke: 'var(--grid)' }, svg)
+    const v = maxMain * (1 - i / 4)
     el('text', { x: PAD.l - 6, y: y + 3, fill: 'var(--line1)', 'font-size': 10, 'text-anchor': 'end' }, svg)
-      .textContent = fmtTok(maxTok * (1 - i / 4))
+      .textContent = pctMode ? Math.round(v) + '%' : fmtTok(v)
     el('text', { x: W - PAD.r + 6, y: y + 3, fill: 'var(--line2)', 'font-size': 10, 'text-anchor': 'start' }, svg)
       .textContent = String(Math.round(maxPr * (1 - i / 4)))
   }
 
+  if (pctMode && maxMain > 100) {
+    const yLimit = y1(100)
+    el('line', { x1: PAD.l, y1: yLimit, x2: W - PAD.r, y2: yLimit, stroke: 'var(--bad)', 'stroke-width': 1.5, 'stroke-dasharray': '6,4' }, svg)
+    el('text', { x: PAD.l + 6, y: yLimit - 5, fill: 'var(--bad)', 'font-size': 10 }, svg).textContent = '5h limit'
+  }
+
+  const xNow = xs(D.generatedAt)
   if (pts.length) {
-    let p1 = `M${xs(x0)},${y1(0)} `, p2 = `M${xs(x0)},${y2(0)} `
-    for (const s of pts) { p1 += `L${xs(s.ts)},${y1(s.cumTok)} `; p2 += `L${xs(s.ts)},${y2(s.cumPrompts)} ` }
-    p1 += `L${xs(D.generatedAt)},${y1(D.live.total)}`
-    p2 += `L${xs(D.generatedAt)},${y2(D.live.promptCount)}`
+    const base = pctMode ? (D.live.pctStart || 0) : 0
+    let area = `M${xs(x0)},${y1(base)} `
+    let p1 = `M${xs(x0)},${y1(base)} `, p2 = `M${xs(x0)},${y2(0)} `
+    for (const s of pts) {
+      p1 += `L${xs(s.ts)},${y1(mainAt(s))} `
+      area += `L${xs(s.ts)},${y1(mainAt(s))} `
+      p2 += `L${xs(s.ts)},${y2(s.cumPrompts)} `
+    }
+    p1 += `L${xNow},${y1(mainNow)}`
+    area += `L${xNow},${y1(mainNow)} L${xNow},${y1(0)} L${xs(x0)},${y1(0)} Z`
+    p2 += `L${xNow},${y2(D.live.promptCount)}`
+    el('path', { d: area, fill: 'var(--line1)', 'fill-opacity': 0.1, stroke: 'none' }, svg)
     el('path', { d: p2, fill: 'none', stroke: 'var(--line2)', 'stroke-width': 1.4, 'stroke-dasharray': '3,3' }, svg)
     el('path', { d: p1, fill: 'none', stroke: 'var(--line1)', 'stroke-width': 2 }, svg)
   }
 
-  const xNow = xs(D.generatedAt)
+  if (pctMode) {
+    const endTs = fh.etaAt && fh.etaAt < x1 ? fh.etaAt : x1
+    const endPct = fh.etaAt && fh.etaAt < x1 ? 100 : (fh.pctAtReset ?? mainNow)
+    if (endTs > D.generatedAt) {
+      el('path', {
+        d: `M${xNow},${y1(mainNow)} L${xs(endTs)},${y1(endPct)}`,
+        fill: 'none', stroke: 'var(--warn)', 'stroke-width': 1.8, 'stroke-dasharray': '5,4',
+      }, svg)
+      el('circle', { cx: xs(endTs), cy: y1(endPct), r: 3.5, fill: 'var(--warn)' }, svg)
+      const label = fh.etaAt && fh.etaAt < x1 ? 'limit ' + fmtClock(fh.etaAt) : fmtPct(endPct) + ' at reset'
+      el('text', {
+        x: Math.min(W - PAD.r - 4, xs(endTs) + 6), y: y1(endPct) - 7,
+        fill: 'var(--warn)', 'font-size': 10, 'text-anchor': xs(endTs) > W - 140 ? 'end' : 'start',
+      }, svg).textContent = label
+    }
+  }
+
   el('line', { x1: xNow, y1: PAD.t, x2: xNow, y2: H - PAD.b, stroke: 'var(--warn)', 'stroke-width': 1 }, svg)
 
-  const maxP = Math.max(1, ...D.live.prompts.map(p => p.total))
-  let cum = 0
+  const sizeOf = p => pctMode ? (p.pct5h || 0) : p.total
+  const maxP = Math.max(1e-9, ...D.live.prompts.map(sizeOf))
+  let cumTok = 0, i = 0
   for (const p of D.live.prompts) {
-    cum += p.total
-    const r = 3 + Math.sqrt(p.total / maxP) * 9
+    cumTok += p.total
+    const at = pctMode ? (pts[i]?.pct ?? 0) : cumTok
+    i++
+    const r = 3 + Math.sqrt(sizeOf(p) / maxP) * 9
     const c = el('circle', {
-      cx: xs(p.ts), cy: y1(cum), r,
+      cx: xs(p.ts), cy: y1(at), r,
       fill: 'var(--accent)', 'fill-opacity': 0.55, stroke: 'var(--accent)', style: 'cursor:pointer',
     }, svg)
     c.addEventListener('mouseenter', e => showTip(e, promptTip(p)))
@@ -254,9 +339,12 @@ function promptTip(p) {
   const t = p.tok
   const models = Object.entries(p.models || {}).sort((a, b) => b[1] - a[1])
     .map(([m, v]) => `${m.replace('claude-', '')} ${fmtTok(v)}`).join(' · ')
+  const cost = (p.cost || []).filter(c => c.pct >= 0.005)
+    .map(c => `${c.label}: ${c.pct < 1 ? c.pct.toFixed(2) : c.pct.toFixed(1)}%`)
   return [
     { bold: true, text: new Date(p.ts).toLocaleTimeString() + ' · ' + p.project },
     { text: '' }, { text: p.text }, { text: '' },
+    ...(cost.length ? [{ color: '#e0af68', text: 'cost of limits — ' + cost.join(' · ') }] : []),
     { color: '#888', text: `${fmtTok(p.total)} tokens · ${p.calls} calls` + (p.agentCalls ? ` (${p.agentCalls} agent)` : '') },
     { color: '#888', text: `in ${fmtTok(t.in)} · cache w ${fmtTok(t.c5 + t.c1)} (1h ${fmtTok(t.c1)}) · cache r ${fmtTok(t.read)} · out ${fmtTok(t.out)}` + (t.think ? ` · thinking ${fmtTok(t.think)}` : '') },
     ...(models ? [{ color: '#888', text: models }] : []),
