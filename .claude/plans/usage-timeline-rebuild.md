@@ -13,7 +13,7 @@ Goal: drive the dashboard from transcripts instead of a statusLine wrapper, with
 ## Steps
 
 - [x] Strip the capture path: delete `capture.mjs`, `setup.mjs`, `commands/timeline-setup.md`; drop `source` and `downstream_statusline` from config, migrating existing files.
-- [x] Incremental indexer: per-file `{ino, size, offset, mtime}` in `~/.cache/claude-timeline/store.json`; read only appended bytes; full re-read when size shrinks or inode changes.
+- [x] Incremental indexer: per-file `{ino, size, offset, mtime}` in `~/.cache/usage-timeline/store.json`; read only appended bytes; full re-read when size shrinks or inode changes.
 - [x] Usage extraction per `assistant` row: `model`, `requestedModel`, `effort`, `speed`, `service_tier`, `input`, `cache_creation.ephemeral_5m/1h`, `cache_read`, `output`, `output_tokens_details.thinking_tokens`, `server_tool_use.web_search/web_fetch_requests`. Dedupe by `uuid`, then by `message.id` keeping the largest.
 - [x] Prompt detection from `promptSource` / `origin` / `turnOrigin` / `isSidechain` instead of `startsWith('<')`; ignore `api-request*`, `attachment`, `data-flow-records`, `last-prompt`, `queue-operation`.
 - [x] Subagent attribution: resolve `subagents/agent-*.jsonl` to the parent session and turn, fold into the owning prompt, keep an agent-vs-main split.

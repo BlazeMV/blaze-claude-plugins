@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Manage autostart for the usage-timeline server.
-//   darwin → launchd user agent at ~/Library/LaunchAgents/com.blaze.claude-timeline.plist
-//   linux  → systemd user unit  at ~/.config/systemd/user/claude-timeline.service
+//   darwin → launchd user agent at ~/Library/LaunchAgents/com.blaze.usage-timeline.plist
+//   linux  → systemd user unit  at ~/.config/systemd/user/usage-timeline.service
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -12,8 +12,8 @@ import { ensureCacheDir, CACHE_DIR } from './config.mjs'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const SERVER = path.join(__dirname, 'server.mjs')
 const STOP_SH = path.join(__dirname, 'stop.sh')
-const LABEL = 'com.blaze.claude-timeline'
-const UNIT_NAME = 'claude-timeline.service'
+const LABEL = 'com.blaze.usage-timeline'
+const UNIT_NAME = 'usage-timeline.service'
 
 const PLIST_PATH = path.join(os.homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`)
 const UNIT_PATH = path.join(os.homedir(), '.config', 'systemd', 'user', UNIT_NAME)
@@ -57,8 +57,8 @@ Type=simple
 ExecStart=${nodePath()} ${SERVER}
 Restart=on-failure
 RestartSec=2
-StandardOutput=append:%h/.cache/claude-timeline/server.log
-StandardError=append:%h/.cache/claude-timeline/server.log
+StandardOutput=append:%h/.cache/usage-timeline/server.log
+StandardError=append:%h/.cache/usage-timeline/server.log
 
 [Install]
 WantedBy=default.target

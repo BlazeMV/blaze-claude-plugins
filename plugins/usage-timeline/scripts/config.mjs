@@ -3,8 +3,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-export const CONFIG_PATH = path.join(os.homedir(), '.claude', 'claude-timeline.json')
-export const CACHE_DIR = process.env.CLAUDE_TIMELINE_CACHE_DIR || path.join(os.homedir(), '.cache', 'claude-timeline')
+export const CONFIG_PATH = path.join(os.homedir(), '.claude', 'usage-timeline.json')
+export const CACHE_DIR = process.env.USAGE_TIMELINE_CACHE_DIR || path.join(os.homedir(), '.cache', 'usage-timeline')
 export const STORE_PATH = path.join(CACHE_DIR, 'store.json')
 export const SEEN_PATH = path.join(CACHE_DIR, 'seen.tsv')
 export const PID_FILE = path.join(CACHE_DIR, 'server.pid')

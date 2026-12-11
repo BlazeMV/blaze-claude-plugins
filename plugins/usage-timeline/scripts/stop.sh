@@ -1,5 +1,5 @@
 #!/bin/bash
-CACHE="${CLAUDE_TIMELINE_CACHE_DIR:-$HOME/.cache/claude-timeline}"
+CACHE="${USAGE_TIMELINE_CACHE_DIR:-$HOME/.cache/usage-timeline}"
 PID_FILE="$CACHE/server.pid"
 PATTERN="usage-timeline/scripts/server.mjs"
 

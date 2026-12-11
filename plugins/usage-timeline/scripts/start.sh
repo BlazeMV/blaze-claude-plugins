@@ -2,7 +2,7 @@
 # Start the usage-timeline server in the background and open it in the browser.
 set -e
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CACHE="${CLAUDE_TIMELINE_CACHE_DIR:-$HOME/.cache/claude-timeline}"
+CACHE="${USAGE_TIMELINE_CACHE_DIR:-$HOME/.cache/usage-timeline}"
 PID_FILE="$CACHE/server.pid"
 LOG="$CACHE/server.log"
 PORT=$(node -e "import('$DIR/config.mjs').then(m => console.log(m.readConfig().port))" 2>/dev/null || echo 7373)

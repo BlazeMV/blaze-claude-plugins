@@ -6,7 +6,7 @@ description: Start the usage-timeline live dashboard, take a quota snapshot, and
 
 2. Take a quota snapshot, so the dashboard can show the official 5-hour, weekly and per-model percentages next to the token counts:
    - If a usage tool is available in this session (`get_usage` or equivalent), call it, write its JSON result to a temp file, and post it with the per-install token:
-     `curl -sS --data-binary @<file> -H 'content-type: application/json' -H "x-timeline-token: $(cat ~/.cache/claude-timeline/token)" http://localhost:<port>/ingest`
+     `curl -sS --data-binary @<file> -H 'content-type: application/json' -H "x-timeline-token: $(cat ~/.cache/usage-timeline/token)" http://localhost:<port>/ingest`
    - If no such tool is available, skip this step without comment. The dashboard still renders token history and says the quota row is unsampled.
 
 3. Report the URL, and the 5h / weekly percentages if you captured them.

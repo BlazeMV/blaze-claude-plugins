@@ -54,7 +54,7 @@ Server starts, browser opens. The first run backfills 30 days of transcripts; th
 
 ## Config
 
-`~/.claude/claude-timeline.json`, created on first run:
+`~/.claude/usage-timeline.json`, created on first run:
 
 | Key | Default | Meaning |
 |-----|---------|---------|
@@ -64,9 +64,7 @@ Server starts, browser opens. The first run backfills 30 days of transcripts; th
 | `scan_bytes_per_pass` | `50331648` | Backfill throughput cap per tick, so the server stays responsive |
 | `prompt_text_chars` | `200` | Prompt text kept per row |
 
-State lives in `~/.cache/claude-timeline/`: `store.json` (rollups, prompts, quota samples, file offsets), `seen.tsv` (dedupe ids), `token` (ingest secret). Delete the directory to force a clean rebuild.
-
-The config file, cache directory, `CLAUDE_TIMELINE_CACHE_DIR` and the launchd/systemd unit names still carry the plugin's former name, `claude-timeline`. That is deliberate: renaming them would orphan an existing 30-day index and leave a dead service behind, for no functional gain.
+State lives in `~/.cache/usage-timeline/`: `store.json` (rollups, prompts, quota samples, file offsets), `seen.tsv` (dedupe ids), `token` (ingest secret). Delete the directory to force a clean rebuild.
 
 ## Endpoints
 
@@ -75,7 +73,7 @@ The config file, cache directory, `CLAUDE_TIMELINE_CACHE_DIR` and the launchd/sy
 - `GET /stream` Server-Sent Events, one message per change
 - `POST /ingest` quota snapshot (`get_usage` output, or a `rate_limits` object)
 
-Bound to `127.0.0.1`. Every request must arrive with a `localhost` / `127.0.0.1` Host header and, if it carries an Origin, the dashboard's own — that blocks DNS-rebinding attempts to read your prompt text from a web page. `/ingest` additionally requires `content-type: application/json` and an `x-timeline-token` header; the token is generated on first run in `~/.cache/claude-timeline/token` (mode 0600), so a page you happen to visit cannot post fake usage numbers into your dashboard.
+Bound to `127.0.0.1`. Every request must arrive with a `localhost` / `127.0.0.1` Host header and, if it carries an Origin, the dashboard's own — that blocks DNS-rebinding attempts to read your prompt text from a web page. `/ingest` additionally requires `content-type: application/json` and an `x-timeline-token` header; the token is generated on first run in `~/.cache/usage-timeline/token` (mode 0600), so a page you happen to visit cannot post fake usage numbers into your dashboard.
 
 ## Limits
 
