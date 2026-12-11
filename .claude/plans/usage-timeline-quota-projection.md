@@ -1,4 +1,4 @@
-# claude-timeline: quota projection
+# usage-timeline: quota projection
 
 Goal: the live 5h chart reads as "% of the 5-hour limit" with an ETA to hitting it, and weekly limits show what today added and where they land at reset.
 

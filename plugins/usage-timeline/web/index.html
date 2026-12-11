@@ -1,5 +1,5 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Claude session timeline</title>
+<html><head><meta charset="utf-8"><title>Usage timeline</title>
 <style>
 :root{--bg:#0b0d10;--fg:#e6e6e6;--muted:#888;--grid:#1d2127;--panel:#0f1216;--chip:#13171c;--accent:#9ece6a;--warn:#e0af68;--bad:#f7768e;--line1:#7aa2f7;--line2:#f7768e}
 *{box-sizing:border-box}body{margin:0;font:14px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;background:var(--bg);color:var(--fg)}
@@ -47,7 +47,7 @@ tr:hover{background:var(--chip)}
 <body>
 <header id="header">
   <div class="row">
-    <h1><span class="live-dot" id="dot"></span>Claude timeline</h1>
+    <h1><span class="live-dot" id="dot"></span>Usage timeline</h1>
     <span class="stat">5h limit: <b class="big" id="s-pct">—</b></span>
     <span class="stat" id="s-eta-wrap">→ <b id="s-eta">—</b></span>
     <span class="stat">tokens <b id="s-tok">—</b></span>
@@ -214,9 +214,9 @@ function renderHeader() {
   if (D.quota) {
     notes.push(`quota sampled ${fmtDur(D.generatedAt - D.quota.sampledAt)} ago via ${D.quota.source}`)
     const fhw = fiveHour()
-    if (fhw?.calibrated) notes.push(`limit % estimated from ${fhw.calSamples} sample${fhw.calSamples > 1 ? 's' : ''} — re-run /claude-timeline:timeline to re-anchor`)
+    if (fhw?.calibrated) notes.push(`limit % estimated from ${fhw.calSamples} sample${fhw.calSamples > 1 ? 's' : ''} — re-run /usage-timeline:timeline to re-anchor`)
   }
-  else notes.push('no quota sample yet — run /claude-timeline:timeline to take one')
+  else notes.push('no quota sample yet — run /usage-timeline:timeline to take one')
   if (D.today.unattributed) notes.push(`${fmtTok(D.today.unattributed)} today not tied to a prompt (background requests)`)
   const note = document.getElementById('note')
   note.textContent = notes.join(' · ')

@@ -1,4 +1,4 @@
-# claude-timeline rebuild (0.3.0)
+# usage-timeline rebuild (0.3.0)
 
 Goal: drive the dashboard from transcripts instead of a statusLine wrapper, with 30d token history and quota percentages sampled on demand.
 
@@ -8,7 +8,7 @@ Goal: drive the dashboard from transcripts instead of a statusLine wrapper, with
 - Tokens only. No pricing, no weighted-token metric.
 - 30d retention via daily rollups + incremental byte-offset index.
 - No statusLine wrapper. Plugin never writes `~/.claude/settings.json`.
-- Quota row comes from a `get_usage` snapshot written when `/claude-timeline:timeline` runs.
+- Quota row comes from a `get_usage` snapshot written when `/usage-timeline:timeline` runs.
 
 ## Steps
 
@@ -18,7 +18,7 @@ Goal: drive the dashboard from transcripts instead of a statusLine wrapper, with
 - [x] Prompt detection from `promptSource` / `origin` / `turnOrigin` / `isSidechain` instead of `startsWith('<')`; ignore `api-request*`, `attachment`, `data-flow-records`, `last-prompt`, `queue-operation`.
 - [x] Subagent attribution: resolve `subagents/agent-*.jsonl` to the parent session and turn, fold into the owning prompt, keep an agent-vs-main split.
 - [x] Rollups: daily buckets keyed `(day, model, project)` plus per-session detail for the live 5h window; prune past 30d on write.
-- [x] Quota snapshots: `/claude-timeline:timeline` calls `get_usage` and posts it to `/ingest`; store `{t, source, windows[]}`; render 5h, weekly all-models, model-scoped and credits with sample age; hide the row when no snapshot exists.
+- [x] Quota snapshots: `/usage-timeline:timeline` calls `get_usage` and posts it to `/ingest`; store `{t, source, windows[]}`; render 5h, weekly all-models, model-scoped and credits with sample age; hide the row when no snapshot exists.
 - [x] Dashboard views: live 5h timeline, 7d bars against weekly caps, 30d trend by model and project, per-prompt table with agent split. Added a third grouping by token type, since cache reads are ~99% of volume.
 - [x] Server: keep the single-file node http server, add `POST /ingest`.
 - [x] README rewrite, version 0.3.0, remove every `timeline-setup` reference.

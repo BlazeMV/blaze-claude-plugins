@@ -1,0 +1,20 @@
+{
+  "name": "usage-timeline",
+  "version": "0.4.0",
+  "description": "Live web dashboard of Claude Code token usage: percent of the 5-hour limit with a projection to when you hit it, per-prompt cost against 5h and weekly limits, and a 30-day trend by model and project. Reads Claude Code transcripts; no statusLine, no settings changes.",
+  "author": {
+    "name": "BlazeMV",
+    "url": "https://github.com/BlazeMV"
+  },
+  "homepage": "https://github.com/BlazeMV/blaze-claude-plugins/tree/main/plugins/usage-timeline",
+  "repository": "https://github.com/BlazeMV/blaze-claude-plugins",
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "usage",
+    "tokens",
+    "rate-limit",
+    "dashboard",
+    "monitoring"
+  ]
+}

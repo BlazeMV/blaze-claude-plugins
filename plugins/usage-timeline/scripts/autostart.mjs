@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Manage autostart for the claude-timeline server.
+// Manage autostart for the usage-timeline server.
 //   darwin → launchd user agent at ~/Library/LaunchAgents/com.blaze.claude-timeline.plist
 //   linux  → systemd user unit  at ~/.config/systemd/user/claude-timeline.service
 import fs from 'fs'
@@ -49,7 +49,7 @@ function plistContent() {
 
 function systemdContent() {
   return `[Unit]
-Description=claude-timeline live dashboard server
+Description=usage-timeline live dashboard server
 After=default.target
 
 [Service]
@@ -86,7 +86,7 @@ if (PLATFORM === 'darwin') {
     sh(`launchctl load "${PLIST_PATH}"`)
     console.log(`✓ enabled: ${PLIST_PATH}`)
     console.log('  launches at login + auto-restarts on crash')
-    console.log('  (/timeline-stop still works for the current session; reboot or /timeline-autostart disable to revoke)')
+    console.log('  (/usage-timeline:timeline-stop still works for the current session; reboot or /usage-timeline:timeline-autostart disable to revoke)')
   } else if (action === 'disable') {
     sh(`launchctl unload "${PLIST_PATH}" 2>/dev/null || true`, { stdio: 'ignore' })
     try { fs.unlinkSync(PLIST_PATH); console.log('✓ disabled (plist removed, agent unloaded)') }
@@ -141,5 +141,5 @@ if (PLATFORM === 'linux') {
   process.exit(0)
 }
 
-console.error(`unsupported platform: ${PLATFORM} (only darwin/linux supported for autostart; use /timeline manually)`)
+console.error(`unsupported platform: ${PLATFORM} (only darwin/linux supported for autostart; use /usage-timeline:timeline manually)`)
 process.exit(1)

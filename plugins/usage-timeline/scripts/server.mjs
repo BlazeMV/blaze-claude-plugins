@@ -222,7 +222,7 @@ setInterval(tick, REFRESH_MS)
 
 server.on('error', err => {
   if (err.code === 'EADDRINUSE') {
-    console.error(`port ${PORT} is already in use — another claude-timeline server is probably running`)
+    console.error(`port ${PORT} is already in use — another usage-timeline server is probably running`)
     process.exit(1)
   }
   console.error('[server]', err.message)
@@ -230,7 +230,7 @@ server.on('error', err => {
 })
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`claude-timeline: http://localhost:${PORT}`)
+  console.log(`usage-timeline: http://localhost:${PORT}`)
   console.log(`config: ${CONFIG_PATH} (refresh_ms=${REFRESH_MS}, retention_days=${cfg.retention_days})`)
   if (migrated) console.log('config: dropped legacy statusLine keys')
   if (lastScan.pending) console.log(`backfilling transcripts: ${(lastScan.pending / 1048576).toFixed(0)} MB to go`)

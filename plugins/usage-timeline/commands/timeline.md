@@ -1,5 +1,5 @@
 ---
-description: Start the claude-timeline live dashboard, take a quota snapshot, and open it in the browser
+description: Start the usage-timeline live dashboard, take a quota snapshot, and open it in the browser
 ---
 
 1. Run `bash ${CLAUDE_PLUGIN_ROOT}/scripts/start.sh` and note the URL. Pass `--no-open` through if the user asked for it.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start the claude-timeline server in the background and open it in the browser.
+# Start the usage-timeline server in the background and open it in the browser.
 set -e
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CACHE="${CLAUDE_TIMELINE_CACHE_DIR:-$HOME/.cache/claude-timeline}"
@@ -19,7 +19,7 @@ open_url() {
 
 if serving; then
   if [ -f "$PID_FILE" ]; then echo "already running (pid $(cat "$PID_FILE")) on $URL"
-  else echo "already running on $URL (pid file missing — stop with: pkill -f claude-timeline/scripts/server.mjs)"
+  else echo "already running on $URL (pid file missing — stop with: pkill -f usage-timeline/scripts/server.mjs)"
   fi
   open_url "$1"
   exit 0

@@ -1,7 +1,7 @@
 #!/bin/bash
 CACHE="${CLAUDE_TIMELINE_CACHE_DIR:-$HOME/.cache/claude-timeline}"
 PID_FILE="$CACHE/server.pid"
-PATTERN="claude-timeline/scripts/server.mjs"
+PATTERN="usage-timeline/scripts/server.mjs"
 
 if [ -f "$PID_FILE" ]; then
   PID=$(cat "$PID_FILE")

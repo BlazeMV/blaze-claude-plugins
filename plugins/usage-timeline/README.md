@@ -1,4 +1,4 @@
-# claude-timeline
+# usage-timeline
 
 Live web dashboard of your Claude Code token usage: the current 5-hour window prompt by prompt, plus a 30-day trend by model and project. Built from Claude Code's own transcripts, so it works in the terminal and in the Claude desktop app, with no statusLine and no changes to your settings.
 
@@ -14,7 +14,7 @@ Tokens only, no dollar estimates: rates differ per model and per cache TTL, and 
 
 ## Requirements
 
-- Claude Code with plugin support (tested on v2.1.335)
+- Claude Code with plugin support (tested on v2.1.341)
 - Node.js 18+
 - macOS or Linux (`~/.cache`, `~/.claude` paths; works on WSL)
 
@@ -22,13 +22,13 @@ Tokens only, no dollar estimates: rates differ per model and per cache TTL, and 
 
 ```
 /plugin marketplace add BlazeMV/blaze-claude-plugins
-/plugin install claude-timeline@blaze-claude-plugins
+/plugin install usage-timeline@blaze-claude-plugins
 ```
 
 Then:
 
 ```
-/claude-timeline:timeline
+/usage-timeline:timeline
 ```
 
 Server starts, browser opens. The first run backfills 30 days of transcripts; the dashboard renders immediately and shows backfill progress while it works.
@@ -37,18 +37,18 @@ Server starts, browser opens. The first run backfills 30 days of transcripts; th
 
 | Command | What it does |
 |---------|--------------|
-| `/claude-timeline:timeline` | Start the server (default port `7373`), take a quota snapshot if a usage tool is available, open the dashboard |
-| `/claude-timeline:sample` | Re-anchor the quota percentages only — no server start, no browser |
-| `/claude-timeline:timeline-stop` | Stop the server |
-| `/claude-timeline:timeline-autostart enable` | launchd (macOS) or systemd-user (Linux) unit: start at login, restart on crash |
-| `/claude-timeline:timeline-autostart disable` | Remove the unit |
-| `/claude-timeline:timeline-autostart status` | Show whether autostart is installed and active |
+| `/usage-timeline:timeline` | Start the server (default port `7373`), take a quota snapshot if a usage tool is available, open the dashboard |
+| `/usage-timeline:sample` | Re-anchor the quota percentages only — no server start, no browser |
+| `/usage-timeline:timeline-stop` | Stop the server |
+| `/usage-timeline:timeline-autostart enable` | launchd (macOS) or systemd-user (Linux) unit: start at login, restart on crash |
+| `/usage-timeline:timeline-autostart disable` | Remove the unit |
+| `/usage-timeline:timeline-autostart status` | Show whether autostart is installed and active |
 
 ## Where the numbers come from
 
 **Tokens** are read from `~/.claude/projects/**/*.jsonl`, including `<session>/subagents/agent-*.jsonl`. Every assistant message's `usage` block is counted once, deduped by API message id, and attributed to the prompt that caused it by walking the transcript's parent-uuid chain. Subagent calls carry no link back to the parent turn, so they are attributed by timestamp within the parent session. Background requests with no originating prompt (title generation, classifiers) are counted in the daily totals and reported separately as unattributed.
 
-**Quota percentages** cannot be polled: Claude Code exposes no usage subcommand, hook payloads carry no rate limits, and OpenTelemetry exports tokens and cost but no limit percentages. So `/claude-timeline:timeline` asks the session for them once and posts them to the server, and `/claude-timeline:sample` does only that part. Neither can be automated from cron: the usage tool is injected by the Claude desktop app, so a headless `claude -p` session does not have it. Inside a live desktop session `/loop 30m /claude-timeline:sample` works. The dashboard shows how old that sample is and hides the row when there is none. When a sample is fresh, the 5h window is aligned to Anthropic's actual reset time rather than a rolling five hours; once it expires the boundary rolls forward in 5-hour blocks.
+**Quota percentages** cannot be polled: Claude Code exposes no usage subcommand, hook payloads carry no rate limits, and OpenTelemetry exports tokens and cost but no limit percentages. So `/usage-timeline:timeline` asks the session for them once and posts them to the server, and `/usage-timeline:sample` does only that part. Neither can be automated from cron: the usage tool is injected by the Claude desktop app, so a headless `claude -p` session does not have it. Inside a live desktop session `/loop 30m /usage-timeline:sample` works. The dashboard shows how old that sample is and hides the row when there is none. When a sample is fresh, the 5h window is aligned to Anthropic's actual reset time rather than a rolling five hours; once it expires the boundary rolls forward in 5-hour blocks.
 
 **Limit percentages between samples are estimated.** Raw tokens do not map to a limit (cache reads are ~99% of volume but cost little), so percent per weighted token is calibrated from samples, where a weighted token is `in×1 + 5m-write×1.25 + 1h-write×2 + cache-read×0.1 + output×5`. Two samples inside one window give the slope directly as `Δpct ÷ Δweighted`, which cancels both whatever the window already held and whatever usage never reached a prompt. Reported percentages are whole numbers, so pairs are weighted by the size of their delta and only trusted once the deltas total 5 points; below that the cruder `pct ÷ tokens-since-window-start` is used, which runs steep. The live figure anchors on the last reported percentage and extrapolates only what you have spent since, so taking a fresh sample snaps it back to truth. Any constant bias in the basis, such as background requests that belong to no prompt, is absorbed by the calibration. Weekly limits use the same method over daily buckets, filtered by model for the model-scoped ones.
 
@@ -65,6 +65,8 @@ Server starts, browser opens. The first run backfills 30 days of transcripts; th
 | `prompt_text_chars` | `200` | Prompt text kept per row |
 
 State lives in `~/.cache/claude-timeline/`: `store.json` (rollups, prompts, quota samples, file offsets), `seen.tsv` (dedupe ids), `token` (ingest secret). Delete the directory to force a clean rebuild.
+
+The config file, cache directory, `CLAUDE_TIMELINE_CACHE_DIR` and the launchd/systemd unit names still carry the plugin's former name, `claude-timeline`. That is deliberate: renaming them would orphan an existing 30-day index and leave a dead service behind, for no functional gain.
 
 ## Endpoints
 
