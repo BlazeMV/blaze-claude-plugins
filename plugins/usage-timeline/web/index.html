@@ -217,7 +217,7 @@ function renderHeader() {
     if (fhw?.calibrated) notes.push(`limit % estimated from ${fhw.calSamples} sample${fhw.calSamples > 1 ? 's' : ''} — re-run /usage-timeline:timeline to re-anchor`)
   }
   else notes.push('no quota sample yet — run /usage-timeline:timeline to take one')
-  if (D.today.unattributed) notes.push(`${fmtTok(D.today.unattributed)} today not tied to a prompt (background requests)`)
+  if (L.untied) notes.push(`${fmtTok(L.untied)} of ${fmtTok(L.total)} in this window not tied to a prompt — counted in the limit, not in the rows below`)
   const note = document.getElementById('note')
   note.textContent = notes.join(' · ')
   note.className = 'note' + (D.indexing.backfilling ? ' alert' : '')
@@ -321,11 +321,16 @@ function renderLive() {
 
   const sizeOf = p => pctMode ? (p.pct5h || 0) : p.total
   const maxP = Math.max(1e-9, ...D.live.prompts.map(sizeOf))
-  let cumTok = 0, i = 0
+  // The series runs on time slots, not one point per prompt, so a bubble sits
+  // on the curve at its own timestamp.
+  const curveAt = ts => {
+    let v = pts[0]
+    for (const s of pts) { if (s.ts > ts) break; v = s }
+    return v
+  }
   for (const p of D.live.prompts) {
-    cumTok += p.total
-    const at = pctMode ? (pts[i]?.pct ?? 0) : cumTok
-    i++
+    const s = curveAt(p.ts)
+    const at = pctMode ? (s?.pct ?? 0) : (s?.cumTok ?? 0)
     const r = 3 + Math.sqrt(sizeOf(p) / maxP) * 9
     const c = el('circle', {
       cx: xs(p.ts), cy: y1(at), r,

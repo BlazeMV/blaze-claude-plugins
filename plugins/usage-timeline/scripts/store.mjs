@@ -2,8 +2,9 @@ import fs from 'fs'
 import path from 'path'
 import { STORE_PATH, SEEN_PATH, CACHE_DIR } from './config.mjs'
 
-export const STORE_VERSION = 3
+export const STORE_VERSION = 4
 export const TAIL_LIMIT = 600
+export const SLOT_MS = 600000
 
 export function tok() {
   return { in: 0, c5: 0, c1: 0, read: 0, out: 0, think: 0, ws: 0, wf: 0 }
@@ -25,6 +26,17 @@ export function totalTok(t) {
   return t.in + t.c5 + t.c1 + t.read + t.out
 }
 
+export function slotKey(ts) {
+  return Math.floor(ts / SLOT_MS)
+}
+
+// Every assistant message lands in a slot, attributed or not, so a window can
+// be summed exactly instead of inferred from the prompts it could match.
+export function slotBucket(state, ts) {
+  const k = slotKey(ts)
+  return state.slots[k] || (state.slots[k] = { tok: tok(), byModel: {}, calls: 0 })
+}
+
 export function dayKey(ts) {
   const d = new Date(ts)
   const m = String(d.getMonth() + 1).padStart(2, '0')
@@ -37,6 +49,7 @@ export function emptyState() {
     version: STORE_VERSION,
     files: {},
     days: {},
+    slots: {},
     prompts: [],
     sessions: {},
     quota: { samples: [] },
@@ -57,13 +70,28 @@ function emptyRuntime(state) {
 
 export function loadStore() {
   let state
+  let rebuilt = false
   try {
     const raw = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'))
-    state = raw.version === STORE_VERSION ? raw : emptyState()
+    if (raw.version === STORE_VERSION) state = raw
+    else {
+      // A rebuild re-reads the transcripts, but quota samples are only ever
+      // handed to us by the usage tool and cannot be recovered.
+      state = emptyState()
+      if (raw.quota?.samples?.length) state.quota = raw.quota
+      rebuilt = true
+    }
   } catch {
     state = emptyState()
+    rebuilt = true
   }
   emptyRuntime(state)
+  // The dedupe set has to go with the store: kept, it would mark every message
+  // of the last 30 days as already indexed and the rebuild would skip them.
+  if (rebuilt) {
+    try { fs.unlinkSync(SEEN_PATH) } catch {}
+    return state
+  }
   try {
     const text = fs.readFileSync(SEEN_PATH, 'utf8')
     for (const line of text.split('\n')) {
@@ -110,6 +138,10 @@ export function pruneStore(state, retentionDays) {
   for (const day of Object.keys(state.days)) {
     if (day < cutoffDay) delete state.days[day]
   }
+  const cutoffSlot = slotKey(cutoffTs)
+  for (const k of Object.keys(state.slots)) {
+    if (Number(k) < cutoffSlot) delete state.slots[k]
+  }
   const keptPrompts = state.prompts.filter(p => p.ts >= cutoffTs)
   if (keptPrompts.length !== state.prompts.length) {
     state.prompts = keptPrompts
@@ -152,6 +184,7 @@ export function saveStore(state) {
     version: STORE_VERSION,
     files: state.files,
     days: state.days,
+    slots: state.slots,
     prompts: state.prompts,
     sessions: state.sessions,
     quota: state.quota,

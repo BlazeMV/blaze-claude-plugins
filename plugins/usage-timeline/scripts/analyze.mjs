@@ -1,4 +1,4 @@
-import { tok, addTok, totalTok, dayKey } from './store.mjs'
+import { tok, addTok, totalTok, dayKey, slotKey, SLOT_MS } from './store.mjs'
 import { buildQuotaModel, promptCost, weigh } from './quota.mjs'
 
 const WINDOW_MS = 5 * 3600 * 1000
@@ -81,23 +81,27 @@ export function buildSnapshot(state, cfg, scan = {}) {
   const fiveHourRow = quotaModel?.windows.find(w => w.key === 'five_hour') || null
   const slope5h = fiveHourRow?.slope || 0
 
+  // The window is summed from slots, so usage that matched no prompt still
+  // counts; attributing it was never a condition of it spending quota.
   const liveTok = tok()
-  let calls = 0
   const liveModels = {}
+  let calls = 0
   const series = []
   let cumTok = 0
   let cumWeight = 0
-  for (const p of prompts) {
-    addTok(liveTok, p.tok)
-    calls += p.calls
-    for (const [m, n] of Object.entries(p.models)) liveModels[m] = (liveModels[m] || 0) + n
-    cumTok += totalTok(p.tok)
-    cumWeight += weigh(p.tok)
-    series.push({ ts: p.ts, cumTok, cumWeight, cumPrompts: series.length + 1 })
+  for (let k = slotKey(win.start); k <= slotKey(win.end); k++) {
+    const slot = state.slots[k]
+    if (!slot) continue
+    addTok(liveTok, slot.tok)
+    calls += slot.calls
+    for (const [m, st] of Object.entries(slot.byModel)) {
+      liveModels[m] = (liveModels[m] || 0) + totalTok(st)
+    }
+    cumTok += totalTok(slot.tok)
+    cumWeight += weigh(slot.tok)
+    series.push({ ts: k * SLOT_MS, cumTok, cumWeight })
   }
 
-  // Pin the curve so its last point equals the anchored estimate; earlier
-  // points then read back from the same slope.
   const pctOffset = fiveHourRow ? (fiveHourRow.pctNow || 0) - slope5h * cumWeight : 0
   for (const s of series) s.pct = Math.max(0, pctOffset + slope5h * s.cumWeight)
 
@@ -133,6 +137,8 @@ export function buildSnapshot(state, cfg, scan = {}) {
       promptCount: prompts.length,
       models: rank(liveModels, 6),
       agentTotal: prompts.reduce((s, p) => s + totalTok(p.agentTok), 0),
+      promptTotal: prompts.reduce((s, p) => s + totalTok(p.tok), 0),
+      untied: Math.max(0, totalTok(liveTok) - prompts.reduce((s, p) => s + totalTok(p.tok), 0)),
       series,
       pctNow: fiveHourRow?.pctNow ?? null,
       pctStart: series.length ? Math.max(0, pctOffset) : (fiveHourRow?.pctNow ?? 0),

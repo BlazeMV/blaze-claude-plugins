@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { PROJECTS_DIR } from './config.mjs'
-import { tok, addTok, subTok, totalTok, dayKey, markSeen, tailMap, rememberUuid } from './store.mjs'
+import { tok, addTok, subTok, totalTok, dayKey, markSeen, tailMap, rememberUuid, slotBucket } from './store.mjs'
 
 const MAX_LINE_BYTES = 16 * 1024 * 1024
 const PROMPTS_PER_SESSION = 400
@@ -147,6 +147,11 @@ function applyAssistant(state, row, meta) {
   addTok(d.byModel[model] || (d.byModel[model] = tok()), t)
   addTok(d.byProject[project] || (d.byProject[project] = tok()), t)
   if (isAgent) { d.agentCalls++; addTok(d.agentTok, t) }
+
+  const sl = slotBucket(state, ts)
+  addTok(sl.tok, t)
+  sl.calls++
+  addTok(sl.byModel[model] || (sl.byModel[model] = tok()), t)
 
   const s = state.sessions[sid] || (state.sessions[sid] = { tail: [], lastTs: 0 })
   s.lastTs = Math.max(s.lastTs || 0, ts)

@@ -1,4 +1,4 @@
-import { dayKey } from './store.mjs'
+import { slotKey } from './store.mjs'
 
 const HOUR = 3600 * 1000
 const DAY = 24 * HOUR
@@ -25,49 +25,14 @@ export function modelMatch(key) {
   return model => re.test(model || '')
 }
 
-function dayWeighted(bucket, match) {
-  if (!bucket) return 0
-  if (!match) return weigh(bucket.tok)
-  let w = 0
-  for (const [model, t] of Object.entries(bucket.byModel || {})) if (match(model)) w += weigh(t)
-  return w
-}
-
-// Fraction of a day's prompt weight that falls inside [start, end].
-function dayFraction(state, day, start, end) {
-  let inRange = 0, total = 0
-  for (const p of state.prompts) {
-    if (p.key !== day) continue
-    const w = weigh(p.tok)
-    total += w
-    if (p.ts >= start && p.ts <= end) inRange += w
-  }
-  if (total > 0) return inRange / total
-  const d = new Date(`${day}T00:00:00`).getTime()
-  if (Number.isNaN(d)) return 1
-  const lo = Math.max(d, start), hi = Math.min(d + DAY, end)
-  return hi <= lo ? 0 : (hi - lo) / DAY
-}
-
 export function weightedInRange(state, start, end, match) {
-  // Short ranges resolve from prompts directly; only model-scoped ones need
-  // the daily buckets, which carry the per-model split.
-  if (end - start <= 8 * HOUR && !match) {
-    let w = 0
-    for (const p of state.prompts) if (p.ts >= start && p.ts <= end) w += weigh(p.tok)
-    return w
-  }
   let w = 0
-  for (let t = start; t < end + DAY; t += DAY) {
-    const day = dayKey(t)
-    const bucket = state.days[day]
-    if (!bucket) continue
-    const full = dayWeighted(bucket, match)
-    if (!full) continue
-    const dayStart = new Date(`${day}T00:00:00`).getTime()
-    const partial = dayStart < start || dayStart + DAY > end
-    w += partial ? full * dayFraction(state, day, start, end) : full
-    if (dayStart > end) break
+  const lo = slotKey(start), hi = slotKey(end)
+  for (let k = lo; k <= hi; k++) {
+    const s = state.slots[k]
+    if (!s) continue
+    if (!match) { w += weigh(s.tok); continue }
+    for (const [model, t] of Object.entries(s.byModel)) if (match(model)) w += weigh(t)
   }
   return w
 }
@@ -95,25 +60,25 @@ export function calibrate(state, key) {
     groups.set(boundary, rows)
   }
 
+  // Only the window being modelled. Pairs from other windows measure a
+  // different model mix, and blending them fits neither.
+  const current = groups.size ? Math.max(...groups.keys()) : null
   const pairs = []
-  for (const rows of groups.values()) {
-    rows.sort((a, b) => a.t - b.t)
-    for (let i = 1; i < rows.length; i++) {
-      const dPct = rows[i].pct - rows[i - 1].pct
-      if (dPct <= 0) continue
-      const dWeight = weightedInRange(state, rows[i - 1].t, rows[i].t, match)
-      if (dWeight <= 0) continue
-      pairs.push({ slope: dPct / dWeight, weight: dPct })
-    }
+  const rows = (current == null ? [] : groups.get(current) || []).sort((a, b) => a.t - b.t)
+  for (let i = 1; i < rows.length; i++) {
+    const dPct = rows[i].pct - rows[i - 1].pct
+    if (dPct <= 0) continue
+    const dWeight = weightedInRange(state, rows[i - 1].t, rows[i].t, match)
+    if (dWeight <= 0) continue
+    pairs.push({ slope: dPct / dWeight, weight: dPct })
   }
   // Reported percentages are whole numbers, so a 2-point delta carries up to
   // 50% rounding error. Trust pairs only once they add up, and weight each by
   // the size of its delta.
   const totalDelta = pairs.reduce((a, p) => a + p.weight, 0)
   if (pairs.length && totalDelta >= 5) {
-    const total = totalDelta
     return {
-      slope: pairs.reduce((a, p) => a + p.slope * p.weight, 0) / total,
+      slope: pairs.reduce((a, p) => a + p.slope * p.weight, 0) / totalDelta,
       samples: pairs.length,
       method: 'pairs',
     }
@@ -182,7 +147,7 @@ export function buildQuotaModel(state, now) {
       const usedSince = anchorFresh
         ? weightedInRange(state, latest.t, now, match)
         : weightedInRange(state, start, now, match)
-      row.pctNow = Math.max(0, (anchorFresh ? w.pct : 0) + cal.slope * usedSince)
+      row.pctNow = Math.min(100, Math.max(0, (anchorFresh ? w.pct : 0) + cal.slope * usedSince))
       row.estimated = usedSince > 0 || rolled
       row.rolled = rolled
       row.windowStart = start
