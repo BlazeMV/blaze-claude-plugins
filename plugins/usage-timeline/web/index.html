@@ -65,10 +65,10 @@ tr:hover{background:var(--chip)}
   <div class="panel">
     <h2>Current 5h window</h2>
     <div class="legend">
-      <span><span class="sw" style="background:var(--line1)"></span><b id="lg-main">% of 5h limit</b></span>
+      <span><span class="sw" style="background:var(--line1)"></span><b id="lg-main">% of 5h limit (what it costs)</b></span>
       <span><span class="sw" style="background:var(--bad)"></span>limit</span>
       <span><span class="sw" style="background:var(--warn)"></span>projected at this rate</span>
-      <span><span class="sw" style="background:var(--line2)"></span>cumulative tokens</span>
+      <span><span class="sw" style="background:var(--line2)"></span>raw tokens sent (cache reads count 0.1&times;)</span>
       <span><span class="sw" style="background:var(--accent);border-radius:50%"></span>prompt (size = share of limit)</span>
     </div>
     <svg id="live" viewBox="0 0 1000 320"></svg>
@@ -242,7 +242,7 @@ function renderLive() {
   const W = 1000, H = 320, PAD = { l: 62, r: 54, t: 16, b: 30 }
   const fh = fiveHour()
   const pctMode = !!(fh && fh.slope)
-  document.getElementById('lg-main').textContent = pctMode ? '% of 5h limit' : 'cumulative tokens'
+  document.getElementById('lg-main').textContent = pctMode ? '% of 5h limit (what it costs)' : 'cumulative tokens'
 
   const x0 = D.window.start, x1 = D.window.end
   const xs = ts => PAD.l + (ts - x0) / (x1 - x0) * (W - PAD.l - PAD.r)
