@@ -79,8 +79,14 @@ export function buildSnapshot(state, cfg, scan = {}) {
     .sort((a, b) => a.ts - b.ts)
 
   const quotaModel = buildQuotaModel(state, now)
+  // Mid-backfill the measured side is short by whatever is still unread, and
+  // every missing token reads as usage from somewhere else.
+  if (quotaModel && (scan.pending || 0) > 0) {
+    for (const w of quotaModel.windows) { w.offPct = null; w.trackedPct = null }
+  }
   const fiveHourRow = quotaModel?.windows.find(w => w.key === 'five_hour') || null
   const slope5h = fiveHourRow?.slope || 0
+  const costSlope5h = fiveHourRow?.costSlope || slope5h
 
   // The window is summed from slots, so usage that matched no prompt still
   // counts; attributing it was never a condition of it spending quota.
@@ -154,7 +160,7 @@ export function buildSnapshot(state, cfg, scan = {}) {
         total: totalTok(p.tok), agentTotal: totalTok(p.agentTok),
         tok: p.tok,
         models: p.models,
-        pct5h: slope5h ? slope5h * weigh(p.tok) : null,
+        pct5h: costSlope5h ? costSlope5h * weigh(p.tok) : null,
         cost: promptCost(quotaModel, p),
       })),
     },

@@ -16,8 +16,10 @@ h1{margin:0;font-size:16px;font-weight:600}
 .q{background:var(--chip);border:1px solid var(--grid);border-radius:6px;padding:6px 10px;font-size:12px;min-width:150px}
 .q .lbl{color:var(--muted);display:block;font-size:11px;margin-bottom:3px}
 .q .pct{font-variant-numeric:tabular-nums;font-weight:700;font-size:15px}
-.q .meter{height:3px;background:#22262d;border-radius:2px;margin-top:5px;overflow:hidden}
+.q .meter{height:3px;background:#22262d;border-radius:2px;margin-top:5px;overflow:hidden;display:flex}
 .q .meter i{display:block;height:100%;background:var(--accent)}
+.q .meter i.off{background:repeating-linear-gradient(135deg,var(--line1) 0 2px,transparent 2px 4px);background-color:#2b3444}
+.q .rst.off{color:var(--line1)}
 .q.warn .pct{color:var(--warn)}.q.warn .meter i{background:var(--warn)}
 .q.bad .pct{color:var(--bad)}.q.bad .meter i{background:var(--bad)}
 .q .rst{color:var(--muted);font-size:10px;margin-top:3px}
@@ -185,19 +187,28 @@ function renderHeader() {
       const pct = document.createElement('span'); pct.className = 'pct'
       pct.textContent = fmtPct(shown) + (w.estimated ? ' est' : '')
       const meter = document.createElement('div'); meter.className = 'meter'
-      const fill = document.createElement('i'); fill.style.width = Math.min(100, shown) + '%'
+      // The hatched tail is quota the percentage reports and the transcripts
+      // never saw, so it is drawn beside the measured part, not inside it.
+      const offShare = w.offPct && shown > 0 ? Math.min(w.offPct, shown) : 0
+      const fill = document.createElement('i'); fill.style.width = Math.min(100, shown - offShare) + '%'
       meter.appendChild(fill)
+      if (offShare > 0) {
+        const off = document.createElement('i'); off.className = 'off'
+        off.style.width = Math.min(100, offShare) + '%'
+        meter.appendChild(off)
+      }
       div.appendChild(lbl); div.appendChild(pct); div.appendChild(meter)
 
       const lines = []
       if (w.estimated) lines.push(`${w.pct}% sampled ${fmtDur(D.generatedAt - w.sampledAt)} ago`)
+      if (w.offPct >= 0.3) lines.push(`~${fmtPct(w.offPct)} off-dashboard`)
       if (w.addedToday != null && w.addedToday >= 0.05) lines.push(`+${fmtPct(w.addedToday)} today`)
       if (w.etaAt) lines.push(`full in ${fmtDur(w.etaAt - D.generatedAt)}`)
       else if (w.pctAtReset != null && w.pctAtReset > shown + 0.5) lines.push(`${fmtPct(w.pctAtReset)} by reset`)
       const resetsIn = w.resetsAt ? 'resets in ' + fmtDur(w.resetsAt - D.generatedAt) : null
       if (resetsIn) lines.push(resetsIn)
       for (const text of lines) {
-        const r = document.createElement('div'); r.className = 'rst'
+        const r = document.createElement('div'); r.className = 'rst' + (text.endsWith('off-dashboard') ? ' off' : '')
         if (w.etaAt && text.startsWith('full in')) r.style.color = 'var(--bad)'
         r.textContent = text
         div.appendChild(r)

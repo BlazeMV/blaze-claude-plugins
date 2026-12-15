@@ -52,20 +52,30 @@ function sampleWindow(sample, key) {
 // whatever the window already held and whatever usage never reached a prompt.
 // Falling back to pct-since-window-start assumes both are zero, which reads
 // ~45% steep in practice.
-export function calibrate(state, key) {
-  const match = modelMatch(key)
+// resetsAt carries the call's own clock, so one window reads as a different
+// boundary each sample. Windows are hours apart, so a 10-minute bucket merges
+// the jitter without merging real windows.
+export function windowBoundary(resetsAt) {
+  return Math.round(resetsAt / 600000)
+}
+
+function groupByWindow(state, key) {
   const groups = new Map()
   for (const s of state.quota.samples) {
     const w = sampleWindow(s, key)
     if (!w || w.pct == null || !w.resetsAt) continue
-    // resetsAt carries the call's own clock, so one window reads as a
-    // different boundary each sample. Windows are hours apart, so a 10-minute
-    // bucket merges the jitter without merging real windows.
-    const boundary = Math.round(w.resetsAt / 600000)
+    const boundary = windowBoundary(w.resetsAt)
     const rows = groups.get(boundary) || []
     rows.push({ t: s.t, pct: w.pct, resetsAt: w.resetsAt })
     groups.set(boundary, rows)
   }
+  for (const rows of groups.values()) rows.sort((a, b) => a.t - b.t)
+  return groups
+}
+
+export function calibrate(state, key) {
+  const match = modelMatch(key)
+  const groups = groupByWindow(state, key)
 
   // A window opens at 0%, so its newest sample gives the whole line: the
   // intercept is known, not fitted. Anchoring there beats a delta between two
@@ -94,6 +104,36 @@ export function calibrate(state, key) {
   if (!slopes.length) return null
   slopes.sort((a, b) => a - b)
   return { slope: slopes[Math.floor(slopes.length / 2)], samples: slopes.length, method: 'origin' }
+}
+
+// Percentages arrive as whole numbers: at 10% a half-point of rounding is
+// already 5% of the reading, and below that the noise is larger than the gap
+// a baseline exists to measure.
+const BASELINE_MIN_PCT = 10
+const BASELINE_MIN_WINDOWS = 4
+const BASELINE_QUANTILE = 0.2
+const PCT_ROUNDING = 0.5
+
+// A window's implied slope is (tracked% + untracked%) / tracked tokens, so it
+// can only read high: claude.ai chat spends the same quota and leaves no
+// transcript behind. The low quantile across past windows is the closest thing
+// to a chat-free measurement of what a weighted token really costs. The window
+// being measured is left out, or its own untracked usage would raise the bar
+// it is judged against.
+export function baselineSlope(state, key, excludeBoundary = null) {
+  const match = modelMatch(key)
+  const slopes = []
+  for (const [boundary, rows] of groupByWindow(state, key)) {
+    if (boundary === excludeBoundary) continue
+    const latest = rows[rows.length - 1]
+    if (!latest || latest.pct < BASELINE_MIN_PCT) continue
+    const used = weightedInRange(state, latest.resetsAt - spanMs(key), latest.t, match)
+    if (used <= 0) continue
+    slopes.push(latest.pct / used)
+  }
+  if (slopes.length < BASELINE_MIN_WINDOWS) return null
+  slopes.sort((a, b) => a - b)
+  return { slope: slopes[Math.floor(BASELINE_QUANTILE * (slopes.length - 1))], windows: slopes.length }
 }
 
 // Weighted tokens per minute over the trailing `lookbackMs`, measured from the
@@ -137,6 +177,8 @@ export function buildQuotaModel(state, now) {
       calMethod: cal?.method || null,
       pctNow: w.pct, estimated: false, rolled: false,
       addedToday: null, etaAt: null, pctAtReset: null, ratePctPerHour: null,
+      costSlope: null, baselineSlope: null, baselineWindows: 0,
+      trackedPct: null, offPct: null,
     }
 
     if (cal && end) {
@@ -148,6 +190,19 @@ export function buildQuotaModel(state, now) {
       row.estimated = usedSince > 0 || rolled
       row.rolled = rolled
       row.windowStart = start
+
+      // Projections stay on the fitted slope: it is what the limit actually
+      // does. Per-token cost moves to the baseline, so a prompt is not billed
+      // for usage that never came from a prompt.
+      const base = baselineSlope(state, key, w.resetsAt ? windowBoundary(w.resetsAt) : null)
+      row.costSlope = base?.slope || cal.slope
+      if (base && !rolled && w.pct > 0 && latest.t >= start) {
+        const tracked = base.slope * weightedInRange(state, start, latest.t, match)
+        row.baselineSlope = base.slope
+        row.baselineWindows = base.windows
+        row.trackedPct = Math.min(w.pct, tracked)
+        row.offPct = Math.max(0, w.pct - tracked - PCT_ROUNDING)
+      }
 
       const lookback = key === 'five_hour' ? 45 * 60 * 1000 : DAY
       const rate = burnRate(state, now, lookback) * cal.slope // pct per minute
@@ -164,7 +219,7 @@ export function buildQuotaModel(state, now) {
 
       if (key !== 'five_hour') {
         const todayStart = new Date(new Date(now).setHours(0, 0, 0, 0)).getTime()
-        row.addedToday = cal.slope * weightedInRange(state, Math.max(todayStart, start), now, match)
+        row.addedToday = row.costSlope * weightedInRange(state, Math.max(todayStart, start), now, match)
       }
     }
     out.push(row)
@@ -184,7 +239,7 @@ export function promptCost(model, p) {
       const used = Object.keys(p.models || {}).some(m => match(m))
       if (!used) continue
     }
-    out.push({ key: row.key, label: row.label, pct: row.slope * w })
+    out.push({ key: row.key, label: row.label, pct: (row.costSlope || row.slope) * w })
   }
   return out
 }
