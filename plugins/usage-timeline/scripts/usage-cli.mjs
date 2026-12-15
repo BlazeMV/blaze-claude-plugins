@@ -148,7 +148,10 @@ export async function sampleViaCli({ timeoutMs = 60000 } = {}) {
     })
     out = r.stdout
   } catch (err) {
-    throw new Error(`${bin} -p /usage failed: ${(err.stderr || err.message || '').toString().trim().slice(0, 200)}`)
+    const reason = (err.stderr || '').toString().trim()
+      || (err.killed ? `no answer in ${Math.round(timeoutMs / 1000)}s` : '')
+      || (err.code != null ? `exit ${err.code}` : err.message)
+    throw new Error(`${bin} -p /usage failed: ${reason.slice(0, 200)}`)
   }
 
   let envelope
