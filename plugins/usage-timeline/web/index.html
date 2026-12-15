@@ -37,6 +37,7 @@ td.num{font-variant-numeric:tabular-nums;text-align:right}
 td.prompt{max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 tr:hover{background:var(--chip)}
 .proj{color:var(--accent);font-size:11px}
+.origin{color:var(--muted);font-size:10px;border:1px solid var(--line);border-radius:3px;padding:0 3px;margin-left:5px;vertical-align:1px}
 .bar{display:inline-block;height:8px;background:var(--line1);border-radius:2px;vertical-align:middle;margin-right:6px}
 .agent{color:var(--warn);font-size:11px}
 .tip{position:fixed;pointer-events:none;background:#1a1d22;border:1px solid var(--grid);padding:8px 10px;border-radius:6px;font-size:12px;color:#ddd;max-width:380px;display:none;z-index:10;box-shadow:0 4px 12px rgba(0,0,0,.4);white-space:pre-wrap}
@@ -352,7 +353,7 @@ function promptTip(p) {
   const cost = (p.cost || []).filter(c => c.pct >= 0.005)
     .map(c => `${c.label}: ${c.pct < 1 ? c.pct.toFixed(2) : c.pct.toFixed(1)}%`)
   return [
-    { bold: true, text: new Date(p.ts).toLocaleTimeString() + ' · ' + p.project },
+    { bold: true, text: new Date(p.ts).toLocaleTimeString() + ' · ' + p.project + (p.origin && p.origin !== 'human' ? ` · ${p.origin === 'sdk' ? 'claude -p' : p.origin}` : '') },
     { text: '' }, { text: p.text }, { text: '' },
     ...(cost.length ? [{ color: '#e0af68', text: 'cost of limits — ' + cost.join(' · ') }] : []),
     { color: '#888', text: `${fmtTok(p.total)} tokens · ${p.calls} calls` + (p.agentCalls ? ` (${p.agentCalls} agent)` : '') },
@@ -450,7 +451,13 @@ function renderTable() {
     const tr = document.createElement('tr')
     const td = (txt, cls) => { const e = document.createElement('td'); if (cls) e.className = cls; e.textContent = txt; tr.appendChild(e); return e }
     td(new Date(p.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
-    td(p.text, 'prompt').title = p.text
+    const cell = td(p.text, 'prompt')
+    cell.title = p.text
+    if (p.origin && p.origin !== 'human') {
+      const tag = document.createElement('span'); tag.className = 'origin'
+      tag.textContent = p.origin === 'sdk' ? 'claude -p' : p.origin
+      cell.appendChild(tag)
+    }
     td(p.project, 'proj')
     const calls = td(String(p.calls), 'num')
     if (p.agentCalls) {

@@ -143,7 +143,7 @@ export function buildSnapshot(state, cfg, scan = {}) {
       pctNow: fiveHourRow?.pctNow ?? null,
       pctStart: series.length ? Math.max(0, pctOffset) : (fiveHourRow?.pctNow ?? 0),
       prompts: prompts.map(p => ({
-        ts: p.ts, text: p.text, project: p.project,
+        ts: p.ts, text: p.text, project: p.project, origin: p.origin || 'human',
         calls: p.calls, agentCalls: p.agentCalls,
         total: totalTok(p.tok), agentTotal: totalTok(p.agentTok),
         tok: p.tok,

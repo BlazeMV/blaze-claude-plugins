@@ -76,12 +76,24 @@ function dayBucket(state, day) {
   return d
 }
 
+// A turn that starts work and spends quota, whoever typed it. Everything else
+// here (task-notification, peer, host_synthetic) is injected into a turn that
+// already exists and would double-count it.
+const PROMPT_ORIGINS = new Set(['human', 'sdk', 'scheduled'])
+
+function promptOrigin(row) {
+  const origin = row.origin?.kind || row.turnOrigin
+  if (!origin) return row.isMeta || row.isCompactSummary || row.isSidechain ? null : 'human'
+  return PROMPT_ORIGINS.has(origin) ? origin : null
+}
+
 function humanText(row) {
   const c = row.message?.content
   if (typeof c !== 'string') return null
-  const origin = row.origin?.kind || row.turnOrigin
-  if (origin && origin !== 'human') return null
-  if (!origin && (row.isMeta || row.isCompactSummary || row.isSidechain)) return null
+  if (!promptOrigin(row)) return null
+  // An auto-compact restart carries the whole prior conversation as its text.
+  // It spends tokens, but it is the loop resuming, not a new instruction.
+  if (row.isCompactSummary || row.isSidechain) return null
   const text = c.trim()
   if (!text || text.startsWith('<') || text.startsWith('Caveat:')) return null
   return text
@@ -98,6 +110,7 @@ function applyPrompt(state, row, meta, cfg) {
   if (!markSeen(state, `p:${key}`, day)) return true
   const p = {
     key, ts, session: sid,
+    origin: promptOrigin(row) || 'human',
     project: projectName(row, meta.slug),
     text: text.slice(0, cfg.prompt_text_chars),
     calls: 0, agentCalls: 0, tok: tok(), agentTok: tok(), models: {},
@@ -213,6 +226,7 @@ function applyLines(state, lines, meta, cfg) {
     const hasUser = !hasAssistant && line.includes('"type":"user"')
     if (hasAssistant || hasUser) {
       const maybeHuman = line.includes('"turnOrigin":"human"') ||
+        line.includes('"turnOrigin":"sdk"') || line.includes('"turnOrigin":"scheduled"') ||
         (line.includes('"userType":"external"') && !line.includes('"tool_result"') &&
          !line.includes('"isMeta":true') && !line.includes('"isSidechain":true'))
       if (line.includes('"role":"assistant"') || maybeHuman) {
