@@ -330,11 +330,14 @@ function renderLive() {
     return v
   }
   for (const p of D.live.prompts) {
-    const s = curveAt(p.ts)
+    // A prompt's tokens accrue over the tool calls that follow it, so the
+    // bubble caps the rise it caused instead of marking where that began.
+    const doneTs = p.endTs || p.ts
+    const s = curveAt(doneTs)
     const at = pctMode ? (s?.pct ?? 0) : (s?.cumTok ?? 0)
     const r = 3 + Math.sqrt(sizeOf(p) / maxP) * 9
     const c = el('circle', {
-      cx: xs(p.ts), cy: y1(at), r,
+      cx: xs(doneTs), cy: y1(at), r,
       fill: 'var(--accent)', 'fill-opacity': 0.55, stroke: 'var(--accent)', style: 'cursor:pointer',
     }, svg)
     c.addEventListener('mouseenter', e => showTip(e, promptTip(p)))

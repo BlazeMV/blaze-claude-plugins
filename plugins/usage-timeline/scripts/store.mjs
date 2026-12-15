@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { STORE_PATH, SEEN_PATH, CACHE_DIR } from './config.mjs'
 
-export const STORE_VERSION = 5
+export const STORE_VERSION = 6
 export const TAIL_LIMIT = 600
 export const SLOT_MS = 600000
 

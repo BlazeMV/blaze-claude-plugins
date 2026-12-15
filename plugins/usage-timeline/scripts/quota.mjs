@@ -1,4 +1,4 @@
-import { slotKey } from './store.mjs'
+import { slotKey, SLOT_MS } from './store.mjs'
 
 const HOUR = 3600 * 1000
 const DAY = 24 * HOUR
@@ -26,13 +26,20 @@ export function modelMatch(key) {
 }
 
 export function weightedInRange(state, start, end, match) {
+  if (end <= start) return 0
   let w = 0
-  const lo = slotKey(start), hi = slotKey(end)
-  for (let k = lo; k <= hi; k++) {
+  // Slots are prorated by overlap: counting a boundary slot whole would let
+  // two adjacent ranges each claim it, and that double-count lands straight
+  // in the projection.
+  for (let k = slotKey(start); k <= slotKey(end); k++) {
     const s = state.slots[k]
     if (!s) continue
-    if (!match) { w += weigh(s.tok); continue }
-    for (const [model, t] of Object.entries(s.byModel)) if (match(model)) w += weigh(t)
+    const lo = k * SLOT_MS
+    const overlap = Math.min(end, lo + SLOT_MS) - Math.max(start, lo)
+    if (overlap <= 0) continue
+    const frac = overlap / SLOT_MS
+    if (!match) { w += weigh(s.tok) * frac; continue }
+    for (const [model, tk] of Object.entries(s.byModel)) if (match(model)) w += weigh(tk) * frac
   }
   return w
 }
@@ -56,32 +63,22 @@ export function calibrate(state, key) {
     // bucket merges the jitter without merging real windows.
     const boundary = Math.round(w.resetsAt / 600000)
     const rows = groups.get(boundary) || []
-    rows.push({ t: s.t, pct: w.pct })
+    rows.push({ t: s.t, pct: w.pct, resetsAt: w.resetsAt })
     groups.set(boundary, rows)
   }
 
-  // Only the window being modelled. Pairs from other windows measure a
-  // different model mix, and blending them fits neither.
+  // A window opens at 0%, so its newest sample gives the whole line: the
+  // intercept is known, not fitted. Anchoring there beats a delta between two
+  // samples minutes apart, where whole-number percentages are most of the
+  // signal, and it keeps the curve starting where the window actually did.
   const current = groups.size ? Math.max(...groups.keys()) : null
-  const pairs = []
-  const rows = (current == null ? [] : groups.get(current) || []).sort((a, b) => a.t - b.t)
-  for (let i = 1; i < rows.length; i++) {
-    const dPct = rows[i].pct - rows[i - 1].pct
-    if (dPct <= 0) continue
-    const dWeight = weightedInRange(state, rows[i - 1].t, rows[i].t, match)
-    if (dWeight <= 0) continue
-    pairs.push({ slope: dPct / dWeight, weight: dPct })
-  }
-  // Reported percentages are whole numbers, so a 2-point delta carries up to
-  // 50% rounding error. Trust pairs only once they add up, and weight each by
-  // the size of its delta.
-  const totalDelta = pairs.reduce((a, p) => a + p.weight, 0)
-  if (pairs.length && totalDelta >= 5) {
-    return {
-      slope: pairs.reduce((a, p) => a + p.slope * p.weight, 0) / totalDelta,
-      samples: pairs.length,
-      method: 'pairs',
-    }
+  const rows = current == null ? [] : (groups.get(current) || []).slice().sort((a, b) => a.t - b.t)
+  const latest = rows[rows.length - 1]
+  if (latest && latest.pct > 0) {
+    // The sample's own resetsAt, not the rounded bucket: the series measures
+    // from the exact boundary, and 10 minutes of usage is a visible offset.
+    const used = weightedInRange(state, latest.resetsAt - spanMs(key), latest.t, match)
+    if (used > 0) return { slope: latest.pct / used, samples: rows.length, method: 'window' }
   }
 
   const slopes = []

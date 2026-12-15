@@ -113,7 +113,7 @@ function applyPrompt(state, row, meta, cfg) {
     origin: promptOrigin(row) || 'human',
     project: projectName(row, meta.slug),
     text: text.slice(0, cfg.prompt_text_chars),
-    calls: 0, agentCalls: 0, tok: tok(), agentTok: tok(), models: {},
+    calls: 0, agentCalls: 0, tok: tok(), agentTok: tok(), models: {}, lastTs: ts,
   }
   state.prompts.push(p)
   state._promptIndex.set(key, p)
@@ -191,6 +191,7 @@ function attribute(state, ev) {
   if (!p) return false
   addTok(p.tok, ev.t)
   p.calls++
+  if (ev.ts > (p.lastTs || 0)) p.lastTs = ev.ts
   p.models[ev.model] = (p.models[ev.model] || 0) + totalTok(ev.t)
   if (ev.isAgent) { p.agentCalls++; addTok(p.agentTok, ev.t) }
   return true

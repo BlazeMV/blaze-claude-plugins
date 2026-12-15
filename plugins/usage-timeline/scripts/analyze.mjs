@@ -92,14 +92,18 @@ export function buildSnapshot(state, cfg, scan = {}) {
   for (let k = slotKey(win.start); k <= slotKey(win.end); k++) {
     const slot = state.slots[k]
     if (!slot) continue
+    const lo = k * SLOT_MS
+    const overlap = Math.min(Math.min(win.end, now), lo + SLOT_MS) - Math.max(win.start, lo)
+    if (overlap <= 0) continue
+    const frac = overlap / SLOT_MS
     addTok(liveTok, slot.tok)
     calls += slot.calls
     for (const [m, st] of Object.entries(slot.byModel)) {
       liveModels[m] = (liveModels[m] || 0) + totalTok(st)
     }
     cumTok += totalTok(slot.tok)
-    cumWeight += weigh(slot.tok)
-    series.push({ ts: k * SLOT_MS, cumTok, cumWeight })
+    cumWeight += weigh(slot.tok) * frac
+    series.push({ ts: lo, cumTok, cumWeight })
   }
 
   const pctOffset = fiveHourRow ? (fiveHourRow.pctNow || 0) - slope5h * cumWeight : 0
@@ -143,7 +147,7 @@ export function buildSnapshot(state, cfg, scan = {}) {
       pctNow: fiveHourRow?.pctNow ?? null,
       pctStart: series.length ? Math.max(0, pctOffset) : (fiveHourRow?.pctNow ?? 0),
       prompts: prompts.map(p => ({
-        ts: p.ts, text: p.text, project: p.project, origin: p.origin || 'human',
+        ts: p.ts, endTs: p.lastTs || p.ts, text: p.text, project: p.project, origin: p.origin || 'human',
         calls: p.calls, agentCalls: p.agentCalls,
         total: totalTok(p.tok), agentTotal: totalTok(p.agentTok),
         tok: p.tok,
