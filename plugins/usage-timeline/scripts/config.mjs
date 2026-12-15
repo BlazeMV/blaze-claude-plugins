@@ -15,6 +15,7 @@ const DEFAULTS = {
   port: 7373,
   refresh_ms: 2000,
   retention_days: 30,
+  auto_sample_minutes: 15,
   scan_bytes_per_pass: 48 * 1024 * 1024,
   prompt_text_chars: 200,
 }

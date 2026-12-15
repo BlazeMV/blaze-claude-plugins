@@ -1,5 +1,6 @@
 import { tok, addTok, totalTok, dayKey, slotKey, SLOT_MS } from './store.mjs'
 import { buildQuotaModel, promptCost, weigh } from './quota.mjs'
+import { listErrors } from './errors.mjs'
 
 const WINDOW_MS = 5 * 3600 * 1000
 
@@ -127,6 +128,7 @@ export function buildSnapshot(state, cfg, scan = {}) {
     generatedAt: now,
     window: win,
     retentionDays: cfg.retention_days,
+    errors: listErrors(now),
     indexing: {
       pending: scan.pending || 0,
       lastBytes: scan.bytes || 0,

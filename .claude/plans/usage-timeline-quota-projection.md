@@ -12,6 +12,9 @@ Goal: the live 5h chart reads as "% of the 5-hour limit" with an ETA to hitting 
 - 5h window uses per-prompt timestamps; weekly windows use daily buckets with model filtering for model-scoped limits.
 - Window boundaries are bucketed to 10 minutes when grouping samples: `resetsAt` carries each call's own clock, so one window otherwise reads as a new boundary every sample.
 - Everything derived is labelled an estimate, with the calibration shown.
+- Samples come from `claude -p /usage --output-format json` on a timer (default every 15 min). It is a local command: `num_turns: 0`, zero tokens, zero cost, so a sampler is not a quota tax. Each run writes a throwaway transcript, which the sampler deletes.
+- The CLI reports percentages as prose. A line whose reset time will not parse, or that lands outside its own window span, is dropped rather than guessed: a wrong `resetsAt` anchors the calibration and outlives the bad reading.
+- Plugin errors go to an in-memory log shown in the dashboard header, cleared after an hour or when the same scope next succeeds, so a quietly failing sampler is visible without reading `server.log`.
 
 ## Steps
 

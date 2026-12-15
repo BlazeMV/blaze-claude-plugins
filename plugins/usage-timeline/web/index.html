@@ -23,6 +23,10 @@ h1{margin:0;font-size:16px;font-weight:600}
 .q .rst{color:var(--muted);font-size:10px;margin-top:3px}
 .note{font-size:11px;color:var(--muted);margin-top:8px}
 .note.alert{color:var(--warn)}
+.errs{display:none;margin-top:8px;border:1px solid var(--bad);border-radius:6px;padding:6px 8px;font-size:11px}
+.errs b{color:var(--bad);display:block;margin-bottom:4px}
+.errs div{color:var(--muted);line-height:1.5}
+.errs span{color:var(--bad)}
 main{padding:18px 28px 40px}
 .panel{background:var(--panel);border:1px solid var(--grid);border-radius:8px;padding:14px 16px;margin-bottom:18px}
 .panel h2{margin:0 0 10px;font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:600}
@@ -60,6 +64,7 @@ tr:hover{background:var(--chip)}
   </div>
   <div class="quota" id="quota"></div>
   <div class="note" id="note"></div>
+  <div class="errs" id="errs"></div>
 </header>
 <main>
   <div class="panel">
@@ -219,6 +224,26 @@ function renderHeader() {
   }
   else notes.push('no quota sample yet — run /usage-timeline:timeline to take one')
   if (L.untied) notes.push(`${fmtTok(L.untied)} of ${fmtTok(L.total)} in this window not tied to a prompt — counted in the limit, not in the rows below`)
+  const errs = document.getElementById('errs')
+  clear(errs)
+  const errList = D.errors || []
+  if (errList.length) {
+    errs.style.display = 'block'
+    const head = document.createElement('b')
+    head.textContent = `${errList.length} problem${errList.length > 1 ? 's' : ''} in the last hour`
+    errs.appendChild(head)
+    for (const e of errList.slice().reverse()) {
+      const row = document.createElement('div')
+      const tag = document.createElement('span')
+      tag.textContent = `${fmtClock(e.ts)} ${e.scope}`
+      row.appendChild(tag)
+      row.appendChild(document.createTextNode(` — ${e.message}${e.count > 1 ? ` (×${e.count})` : ''}`))
+      errs.appendChild(row)
+    }
+  } else {
+    errs.style.display = 'none'
+  }
+
   const note = document.getElementById('note')
   note.textContent = notes.join(' · ')
   note.className = 'note' + (D.indexing.backfilling ? ' alert' : '')

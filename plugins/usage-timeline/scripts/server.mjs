@@ -8,6 +8,8 @@ import { scanPass } from './scan.mjs'
 import { loadStore, saveStore, pruneStore, addQuotaSample } from './store.mjs'
 import crypto from 'crypto'
 import { readConfig, ensureCacheDir, ensureConfig, ensureToken, PID_FILE, CONFIG_PATH, TOKEN_PATH } from './config.mjs'
+import { recordError, clearErrors } from './errors.mjs'
+import { sampleViaCli, claudeBin } from './usage-cli.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const WEB_DIR = path.join(__dirname, '..', 'web')
@@ -20,6 +22,7 @@ const { migrated } = ensureConfig()
 const cfg = readConfig()
 const PORT = parseInt(process.env.PORT || cfg.port || 7373, 10)
 const REFRESH_MS = cfg.refresh_ms || 2000
+const AUTO_SAMPLE_MS = Math.max(0, (cfg.auto_sample_minutes ?? 15)) * 60000
 
 const TOKEN = ensureToken()
 const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, `[::1]:${PORT}`])
@@ -57,7 +60,7 @@ function tick() {
   try {
     lastScan = scanPass(state, cfg)
   } catch (err) {
-    console.error('[scan]', err.message)
+    recordError('scan', err)
   }
   try {
     const snap = buildSnapshot(state, cfg, lastScan)
@@ -69,15 +72,38 @@ function tick() {
       }
     }
   } catch (err) {
-    console.error('[snapshot]', err.message)
+    recordError('snapshot', err)
   }
   const now = Date.now()
   if (state._dirty && now - lastSave > SAVE_EVERY_MS) {
-    try { saveStore(state); lastSave = now } catch (err) { console.error('[save]', err.message) }
+    try { saveStore(state); lastSave = now } catch (err) { recordError('save', err) }
   }
   if (now - lastPrune > PRUNE_EVERY_MS) {
     lastPrune = now
-    try { pruneStore(state, cfg.retention_days) } catch (err) { console.error('[prune]', err.message) }
+    try { pruneStore(state, cfg.retention_days) } catch (err) { recordError('prune', err) }
+  }
+}
+
+let sampling = false
+async function autoSample() {
+  if (sampling) return
+  sampling = true
+  try {
+    const { body, problems } = await sampleViaCli()
+    const sample = normalizeSample(body)
+    if (!sample) throw new Error('parsed /usage output held no usable windows')
+    addQuotaSample(state, sample)
+    saveStore(state)
+    lastSave = Date.now()
+    tick()
+    clearErrors('sample')
+    // A partial parse still anchors the windows it understood; the ones it
+    // dropped are what the log is for.
+    if (problems.length) recordError('sample', problems.join('; '))
+  } catch (err) {
+    recordError('sample', err)
+  } finally {
+    sampling = false
   }
 }
 
@@ -220,18 +246,28 @@ const server = http.createServer(async (req, res) => {
 tick()
 setInterval(tick, REFRESH_MS)
 
+if (AUTO_SAMPLE_MS > 0) {
+  // Not at boot: a cold start is already reading transcripts, and spawning a
+  // second Claude Code on top of that is what the user feels.
+  setTimeout(autoSample, 20000).unref()
+  setInterval(autoSample, AUTO_SAMPLE_MS).unref()
+}
+
 server.on('error', err => {
   if (err.code === 'EADDRINUSE') {
     console.error(`port ${PORT} is already in use — another usage-timeline server is probably running`)
     process.exit(1)
   }
-  console.error('[server]', err.message)
+  recordError('server', err)
   process.exit(1)
 })
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`usage-timeline: http://localhost:${PORT}`)
   console.log(`config: ${CONFIG_PATH} (refresh_ms=${REFRESH_MS}, retention_days=${cfg.retention_days})`)
+  console.log(AUTO_SAMPLE_MS > 0
+    ? `auto-sampling quota every ${AUTO_SAMPLE_MS / 60000} min via ${claudeBin()} -p /usage (free: no model turn)`
+    : 'auto-sampling off (auto_sample_minutes=0) — run /usage-timeline:sample by hand')
   if (migrated) console.log('config: dropped legacy statusLine keys')
   if (lastScan.pending) console.log(`backfilling transcripts: ${(lastScan.pending / 1048576).toFixed(0)} MB to go`)
 })
