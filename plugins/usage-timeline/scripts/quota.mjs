@@ -25,6 +25,13 @@ export function modelMatch(key) {
   return model => re.test(model || '')
 }
 
+function slotWeight(slot, match) {
+  if (!match) return weigh(slot.tok)
+  let w = 0
+  for (const [model, tk] of Object.entries(slot.byModel)) if (match(model)) w += weigh(tk)
+  return w
+}
+
 export function weightedInRange(state, start, end, match) {
   if (end <= start) return 0
   let w = 0
@@ -37,9 +44,7 @@ export function weightedInRange(state, start, end, match) {
     const lo = k * SLOT_MS
     const overlap = Math.min(end, lo + SLOT_MS) - Math.max(start, lo)
     if (overlap <= 0) continue
-    const frac = overlap / SLOT_MS
-    if (!match) { w += weigh(s.tok) * frac; continue }
-    for (const [model, tk] of Object.entries(s.byModel)) if (match(model)) w += weigh(tk) * frac
+    w += slotWeight(s, match) * (overlap / SLOT_MS)
   }
   return w
 }
@@ -136,19 +141,95 @@ export function baselineSlope(state, key, excludeBoundary = null) {
   return { slope: slopes[Math.floor(BASELINE_QUANTILE * (slopes.length - 1))], windows: slopes.length }
 }
 
-// Weighted tokens per minute over the trailing `lookbackMs`, measured from the
-// first prompt in that span so a quiet gap doesn't read as a high rate.
-export function burnRate(state, now, lookbackMs) {
+// Weighted tokens per minute since the first call in the trailing `lookbackMs`.
+// Was summed from prompts, which book a whole run at its start and carry no model split.
+export function burnRate(state, now, lookbackMs, match) {
   const start = now - lookbackMs
+  const edge = slotKey(start)
   let w = 0, first = null
-  for (const p of state.prompts) {
-    if (p.ts < start || p.ts > now) continue
-    if (first === null) first = p.ts
-    w += weigh(p.tok)
+  for (let k = edge; k <= slotKey(now); k++) {
+    const s = state.slots[k]
+    const sw = s ? slotWeight(s, match) : 0
+    if (!sw) continue
+    const t0 = s.t0 || k * SLOT_MS
+    // Only the slot the lookback cuts through holds usage from before it.
+    const cut = k === edge && t0 < start
+    if (first === null) first = cut ? start : t0
+    w += cut ? sw * ((k + 1) * SLOT_MS - start) / SLOT_MS : sw
   }
-  if (!w || first === null) return 0
-  const minutes = Math.max(1, (now - first) / 60000)
-  return w / minutes
+  if (!w) return 0
+  return w / Math.max(1, (now - first) / 60000)
+}
+
+function firstUseAfter(state, t, now, match) {
+  for (let k = slotKey(t); k <= slotKey(now); k++) {
+    const s = state.slots[k]
+    if (!s || !slotWeight(s, match)) continue
+    if (s.t0 >= t) return s.t0
+    // A slot straddling t keeps only its first and last call, so t stands in.
+    if (s.t1 >= t) return t
+  }
+  return null
+}
+
+// Every reset seen so far lands on one minute of the hour, so a window that
+// opens on first use is taken to start on that grid.
+function gridFloor(state, key, t) {
+  for (let i = state.quota.samples.length - 1; i >= 0; i--) {
+    const r = sampleWindow(state.quota.samples[i], key)?.resetsAt
+    if (r) return t - (((t - r) % HOUR) + HOUR) % HOUR
+  }
+  return t
+}
+
+// Was rolled forward in whole spans: a window opens on the first call after
+// the last one closed, so an idle gap moves the boundary.
+function windowNow(state, w, sampledAt, now, match) {
+  const span = spanMs(w.key)
+  if (w.resetsAt > now) return { start: w.resetsAt - span, end: w.resetsAt, rolled: false, idle: false }
+  if (!w.resetsAt && w.pct > 0) return { start: null, end: null, rolled: false, idle: false }
+  let closedAt = w.resetsAt || sampledAt
+  for (;;) {
+    const first = firstUseAfter(state, closedAt, now, match)
+    if (first == null) return { start: null, end: null, rolled: false, idle: true }
+    const start = gridFloor(state, w.key, first)
+    if (start + span > now) return { start, end: start + span, rolled: true, idle: false }
+    closedAt = start + span
+  }
+}
+
+function project(pctNow, ratePerMin, now, end) {
+  const atReset = Math.min(100, pctNow + ratePerMin * ((end - now) / 60000))
+  const etaMs = ratePerMin > 0 ? ((100 - pctNow) / ratePerMin) * 60000 : Infinity
+  return { atReset, etaAt: pctNow < 100 && etaMs < end - now ? now + etaMs : null }
+}
+
+export function weeklySeries(state, model) {
+  const rows = model.windows.filter(w => w.key !== 'five_hour' && w.resetsAt)
+  const main = rows.find(w => w.key === 'seven_day') || rows[0]
+  if (!main) return null
+  const series = rows.map(row => {
+    const boundary = windowBoundary(row.resetsAt)
+    const points = []
+    let prev = null
+    if (!row.rolled) for (const s of state.quota.samples) {
+      const w = sampleWindow(s, row.key)
+      if (!w || w.pct == null || !w.resetsAt || windowBoundary(w.resetsAt) !== boundary) continue
+      const last = points[points.length - 1]
+      if (!last || last[1] !== w.pct) {
+        // The end of a plateau is kept too, or a flat night draws as a slow climb.
+        if (last && prev && prev[0] !== last[0]) points.push(prev)
+        points.push([s.t, w.pct])
+      }
+      prev = [s.t, w.pct]
+    }
+    if (prev && prev[0] !== points[points.length - 1][0]) points.push(prev)
+    return {
+      key: row.key, label: row.label, start: row.windowStart, end: row.resetsAt, points,
+      pctNow: row.pctNow, low: row.projLow, high: row.projHigh, etaAt: row.etaAt, etaLateAt: row.etaLateAt,
+    }
+  })
+  return { start: main.windowStart, end: main.resetsAt, series }
 }
 
 export function buildQuotaModel(state, now) {
@@ -156,27 +237,24 @@ export function buildQuotaModel(state, now) {
   if (!samples.length) return null
   const latest = samples[samples.length - 1]
   const out = []
+  let histStart = now
+  for (const k in state.slots) if (k * SLOT_MS < histStart) histStart = k * SLOT_MS
 
   for (const w of latest.windows || []) {
     const key = w.key
     const cal = calibrate(state, key)
-    const span = spanMs(key)
     const match = modelMatch(key)
-    // A sample older than its own window means the limit has since reset;
-    // roll the boundary forward so the estimate restarts from zero.
-    let end = w.resetsAt || null
-    while (end && end <= now) end += span
-    const rolled = !!w.resetsAt && end !== w.resetsAt
-    const start = end ? end - span : now - span
+    const { start, end, rolled, idle } = windowNow(state, w, latest.t, now, match)
     const row = {
-      key, label: w.label, pct: w.pct, resetsAt: end,
+      key, label: w.label, pct: w.pct, resetsAt: end, windowStart: start,
       sampledAt: latest.t,
       calibrated: !!cal,
       slope: cal?.slope || null,
       calSamples: cal?.samples || 0,
       calMethod: cal?.method || null,
-      pctNow: w.pct, estimated: false, rolled: false,
+      pctNow: idle ? 0 : w.pct, estimated: false, rolled: false, idle,
       addedToday: null, etaAt: null, pctAtReset: null, ratePctPerHour: null,
+      projLow: null, projHigh: null, etaLateAt: null, fastPace: null,
       costSlope: null, baselineSlope: null, baselineWindows: 0,
       trackedPct: null, offPct: null,
     }
@@ -189,7 +267,6 @@ export function buildQuotaModel(state, now) {
       row.pctNow = Math.min(100, Math.max(0, (anchorFresh ? w.pct : 0) + cal.slope * usedSince))
       row.estimated = usedSince > 0 || rolled
       row.rolled = rolled
-      row.windowStart = start
 
       // Projections stay on the fitted slope: it is what the limit actually
       // does. Per-token cost moves to the baseline, so a prompt is not billed
@@ -205,21 +282,25 @@ export function buildQuotaModel(state, now) {
       }
 
       const lookback = key === 'five_hour' ? 45 * 60 * 1000 : DAY
-      const rate = burnRate(state, now, lookback) * cal.slope // pct per minute
+      const rate = burnRate(state, now, lookback, match) * cal.slope // pct per minute
       row.ratePctPerHour = rate * 60
-      const msToReset = end - now
-      if (rate > 0) {
-        const remaining = 100 - row.pctNow
-        const etaMs = (remaining / rate) * 60000
-        row.pctAtReset = Math.min(100, row.pctNow + rate * (msToReset / 60000))
-        if (remaining > 0 && etaMs < msToReset) row.etaAt = now + etaMs
-      } else {
-        row.pctAtReset = row.pctNow
-      }
+      const recent = project(row.pctNow, rate, now, end)
+      row.pctAtReset = recent.atReset
+      row.etaAt = recent.etaAt
 
       if (key !== 'five_hour') {
         const todayStart = new Date(new Date(now).setHours(0, 0, 0, 0)).getTime()
         row.addedToday = row.costSlope * weightedInRange(state, Math.max(todayStart, start), now, match)
+
+        const from = Math.max(now - 7 * DAY, histStart)
+        const weekRate = cal.slope * weightedInRange(state, from, now, match) / Math.max(1, (now - from) / 60000)
+        const week = project(row.pctNow, weekRate, now, end)
+        const [slow, fast] = weekRate > rate ? [recent, week] : [week, recent]
+        row.projLow = slow.atReset
+        row.projHigh = fast.atReset
+        row.etaAt = fast.etaAt
+        row.etaLateAt = slow.etaAt
+        row.fastPace = weekRate > rate ? '7-day pace' : "today's pace"
       }
     }
     out.push(row)
@@ -235,11 +316,15 @@ export function promptCost(model, p) {
   for (const row of model.windows) {
     if (!row.slope) continue
     const match = modelMatch(row.key)
+    let share = 1
     if (match) {
-      const used = Object.keys(p.models || {}).some(m => match(m))
-      if (!used) continue
+      // Was all or nothing: one call to the model billed the whole prompt to its limit.
+      let hit = 0, all = 0
+      for (const [m, n] of Object.entries(p.models || {})) { all += n; if (match(m)) hit += n }
+      if (!hit) continue
+      share = hit / all
     }
-    out.push({ key: row.key, label: row.label, pct: (row.costSlope || row.slope) * w })
+    out.push({ key: row.key, label: row.label, pct: (row.costSlope || row.slope) * w * share })
   }
   return out
 }

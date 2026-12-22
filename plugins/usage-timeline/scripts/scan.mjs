@@ -76,10 +76,9 @@ function dayBucket(state, day) {
   return d
 }
 
-// A turn that starts work and spends quota, whoever typed it. Everything else
-// here (task-notification, peer, host_synthetic) is injected into a turn that
-// already exists and would double-count it.
-const PROMPT_ORIGINS = new Set(['human', 'sdk', 'scheduled'])
+// A turn that starts work and spends quota, whoever typed it. task-notification
+// and peer rows land in a turn that already exists and would double-count it.
+const PROMPT_ORIGINS = new Set(['human', 'sdk', 'scheduled', 'host_synthetic'])
 
 function promptOrigin(row) {
   const origin = row.origin?.kind || row.turnOrigin
@@ -87,16 +86,45 @@ function promptOrigin(row) {
   return PROMPT_ORIGINS.has(origin) ? origin : null
 }
 
+const CLIENT_WRAPPERS = /<(system-reminder|artifact-view-context)\b[^>]*>[\s\S]*?<\/\1>|<!--[\s\S]*?-->|<\/?pasted_content\b[^>]*>/g
+const QUOTED_LEAD = /^(?:>.*(?:\n|$)|[ \t]*\n)+/
+
+function slashCommand(text) {
+  // Built-ins (/model, /login) lead with command-name and start no turn.
+  if (!text.startsWith('<command-message>')) return null
+  const name = /<command-name>\s*(\/[^<\s]+)/.exec(text)
+  if (!name) return null
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1].trim()
+  return args ? `${name[1]} ${args}` : name[1]
+}
+
 function humanText(row) {
-  const c = row.message?.content
-  if (typeof c !== 'string') return null
   if (!promptOrigin(row)) return null
   // An auto-compact restart carries the whole prior conversation as its text.
   // It spends tokens, but it is the loop resuming, not a new instruction.
   if (row.isCompactSummary || row.isSidechain) return null
-  const text = c.trim()
-  if (!text || text.startsWith('<') || text.startsWith('Caveat:')) return null
-  return text
+  const c = row.message?.content
+  let raw = ''
+  let images = 0
+  if (typeof c === 'string') raw = c
+  else if (Array.isArray(c)) {
+    // Was string-only: the desktop app sends every prompt as blocks, usually
+    // a system-reminder ahead of the typed text, and all of those were dropped.
+    const parts = []
+    for (const b of c) {
+      if (b?.type === 'tool_result') return null
+      if (b?.type === 'text' && typeof b.text === 'string') parts.push(b.text)
+      else if (b?.type === 'image') images++
+    }
+    raw = parts.join('\n')
+  } else return null
+  let text = raw.replace(CLIENT_WRAPPERS, '').trim()
+  const command = slashCommand(text)
+  if (command) return command
+  if (text.startsWith('<') || text.startsWith('Caveat:') || text.startsWith('[Request interrupted')) return null
+  text = text.replace(QUOTED_LEAD, '').trim() || text
+  if (text) return text
+  return images ? (images > 1 ? `[${images} images]` : '[image]') : null
 }
 
 function applyPrompt(state, row, meta, cfg) {
@@ -164,6 +192,8 @@ function applyAssistant(state, row, meta) {
   const sl = slotBucket(state, ts)
   addTok(sl.tok, t)
   sl.calls++
+  if (!sl.t0 || ts < sl.t0) sl.t0 = ts
+  if (ts > sl.t1) sl.t1 = ts
   addTok(sl.byModel[model] || (sl.byModel[model] = tok()), t)
 
   const s = state.sessions[sid] || (state.sessions[sid] = { tail: [], lastTs: 0 })
@@ -217,7 +247,8 @@ function retryPending(state) {
 function linkChain(state, meta, uuid, parent) {
   if (meta.isSubagent || !uuid || !parent) return
   const key = tailMap(state, meta.session).get(parent)
-  if (key) rememberUuid(state, meta.session, uuid, key)
+  // A plucked uuid is a slice of its whole read chunk; the copy lets the chunk go.
+  if (key) rememberUuid(state, meta.session, Buffer.from(uuid).toString(), key)
 }
 
 function applyLines(state, lines, meta, cfg) {
@@ -342,5 +373,5 @@ export function scanPass(state, cfg) {
     state.stats.bytesIndexed += bytes
     if (!state.stats.firstIndexedAt) state.stats.firstIndexedAt = Date.now()
   }
-  return { bytes, pending, files, deferred: state._pending.length }
+  return { bytes, pending, files, deferred: state._pending.length, changed: !!(bytes || fixed) }
 }

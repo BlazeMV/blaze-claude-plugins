@@ -1,35 +1,39 @@
 import { tok, addTok, totalTok, dayKey, slotKey, SLOT_MS } from './store.mjs'
-import { buildQuotaModel, promptCost, weigh } from './quota.mjs'
+import { buildQuotaModel, promptCost, weigh, weeklySeries } from './quota.mjs'
 import { listErrors } from './errors.mjs'
 
 const WINDOW_MS = 5 * 3600 * 1000
 
-function latestQuota(state) {
-  const samples = state.quota.samples
-  if (!samples.length) return null
-  return samples[samples.length - 1]
-}
-
-function fiveHour(sample) {
-  if (!sample) return null
-  return sample.windows?.find(w => w.key === 'five_hour' || /5-hour/i.test(w.label || '')) || null
-}
-
-function resolveWindow(state, now) {
-  const sample = latestQuota(state)
-  const fh = fiveHour(sample)
-  if (fh?.resetsAt) {
-    // Windows are contiguous 5h blocks, so a reset that has already passed
-    // still fixes the boundary of the window we are in now.
-    let end = fh.resetsAt
-    while (end <= now) end += WINDOW_MS
-    return {
-      start: end - WINDOW_MS,
-      end,
-      source: end === fh.resetsAt ? 'quota sample' : 'quota sample (rolled)',
-    }
+function promptView(p, costSlope5h, quotaModel) {
+  const cost = promptCost(quotaModel, p)
+  return {
+    ts: p.ts, endTs: p.lastTs || p.ts, text: p.text, project: p.project, origin: p.origin || 'human',
+    calls: p.calls, agentCalls: p.agentCalls,
+    total: totalTok(p.tok), agentTotal: totalTok(p.agentTok),
+    tok: p.tok,
+    models: p.models,
+    pct5h: costSlope5h ? costSlope5h * weigh(p.tok) : null,
+    pctWeek: cost.find(c => c.key === 'seven_day')?.pct ?? null,
+    cost,
   }
-  return { start: now - WINDOW_MS, end: now, source: 'rolling 5h' }
+}
+
+export function promptsInRange(state, from, to, limit = 2000) {
+  const quotaModel = buildQuotaModel(state, Date.now())
+  const fh = quotaModel?.windows.find(w => w.key === 'five_hour')
+  const rows = state.prompts.filter(p => p.ts >= from && p.ts < to)
+  rows.sort((a, b) => weigh(b.tok) - weigh(a.tok))
+  return {
+    from, to, count: rows.length,
+    prompts: rows.slice(0, limit).map(p => promptView(p, fh?.costSlope || fh?.slope || 0, quotaModel)),
+  }
+}
+
+function resolveWindow(row, now) {
+  if (row?.resetsAt) {
+    return { start: row.windowStart, end: row.resetsAt, source: row.rolled ? 'first use after reset' : 'quota sample' }
+  }
+  return { start: now - WINDOW_MS, end: now, source: row?.idle ? 'no open window, last 5h shown' : 'rolling 5h' }
 }
 
 function dayKeysBack(n, now) {
@@ -72,12 +76,6 @@ function rank(map, limit) {
 
 export function buildSnapshot(state, cfg, scan = {}) {
   const now = Date.now()
-  const win = resolveWindow(state, now)
-
-  const prompts = state.prompts
-    .filter(p => p.ts >= win.start && p.ts <= win.end)
-    .sort((a, b) => a.ts - b.ts)
-
   const quotaModel = buildQuotaModel(state, now)
   // Mid-backfill the measured side is short by whatever is still unread, and
   // every missing token reads as usage from somewhere else.
@@ -85,6 +83,12 @@ export function buildSnapshot(state, cfg, scan = {}) {
     for (const w of quotaModel.windows) { w.offPct = null; w.trackedPct = null }
   }
   const fiveHourRow = quotaModel?.windows.find(w => w.key === 'five_hour') || null
+  const win = resolveWindow(fiveHourRow, now)
+
+  const prompts = state.prompts
+    .filter(p => p.ts >= win.start && p.ts <= win.end)
+    .sort((a, b) => a.ts - b.ts)
+
   const slope5h = fiveHourRow?.slope || 0
   const costSlope5h = fiveHourRow?.costSlope || slope5h
 
@@ -142,6 +146,8 @@ export function buildSnapshot(state, cfg, scan = {}) {
       backfilling: (scan.pending || 0) > 0,
     },
     quota: quotaModel,
+    weekly: quotaModel ? weeklySeries(state, quotaModel) : null,
+    breakdown: state.quota.breakdown || null,
     live: {
       tok: liveTok,
       total: totalTok(liveTok),
@@ -154,15 +160,7 @@ export function buildSnapshot(state, cfg, scan = {}) {
       series,
       pctNow: fiveHourRow?.pctNow ?? null,
       pctStart: series.length ? Math.max(0, pctOffset) : (fiveHourRow?.pctNow ?? 0),
-      prompts: prompts.map(p => ({
-        ts: p.ts, endTs: p.lastTs || p.ts, text: p.text, project: p.project, origin: p.origin || 'human',
-        calls: p.calls, agentCalls: p.agentCalls,
-        total: totalTok(p.tok), agentTotal: totalTok(p.agentTok),
-        tok: p.tok,
-        models: p.models,
-        pct5h: costSlope5h ? costSlope5h * weigh(p.tok) : null,
-        cost: promptCost(quotaModel, p),
-      })),
+      prompts: prompts.map(p => promptView(p, costSlope5h, quotaModel)),
     },
     today: { total: today.total, calls: today.calls, prompts: today.prompts, unattributed: today.unattributed },
     week: { days: days7, total: days7.reduce((s, d) => s + d.total, 0) },

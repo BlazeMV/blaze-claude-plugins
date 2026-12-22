@@ -2,9 +2,13 @@ import fs from 'fs'
 import path from 'path'
 import { STORE_PATH, SEEN_PATH, CACHE_DIR } from './config.mjs'
 
-export const STORE_VERSION = 6
+export const STORE_VERSION = 8
 export const TAIL_LIMIT = 600
 export const SLOT_MS = 600000
+const QUOTA_RETENTION_DAYS = 42
+const SAMPLE_FULL_MS = 2 * 86400000
+const SAMPLE_THIN_MS = 30 * 60000
+const MAX_SAMPLES = 8000
 
 export function tok() {
   return { in: 0, c5: 0, c1: 0, read: 0, out: 0, think: 0, ws: 0, wf: 0 }
@@ -34,7 +38,7 @@ export function slotKey(ts) {
 // be summed exactly instead of inferred from the prompts it could match.
 export function slotBucket(state, ts) {
   const k = slotKey(ts)
-  return state.slots[k] || (state.slots[k] = { tok: tok(), byModel: {}, calls: 0 })
+  return state.slots[k] || (state.slots[k] = { tok: tok(), byModel: {}, calls: 0, t0: 0, t1: 0 })
 }
 
 export function dayKey(ts) {
@@ -53,6 +57,7 @@ export function emptyState() {
     prompts: [],
     sessions: {},
     quota: { samples: [] },
+    alerts: { fired: {}, open: null },
     stats: { bytesIndexed: 0, firstIndexedAt: null },
   }
 }
@@ -79,6 +84,7 @@ export function loadStore() {
       // handed to us by the usage tool and cannot be recovered.
       state = emptyState()
       if (raw.quota?.samples?.length) state.quota = raw.quota
+      if (raw.alerts) state.alerts = raw.alerts
       rebuilt = true
     }
   } catch {
@@ -132,13 +138,30 @@ export function rememberUuid(state, sid, uuid, promptKey) {
   if (m.size > TAIL_LIMIT * 2) state._tailMaps.delete(sid)
 }
 
+function thinSamples(samples, now) {
+  const fullFrom = now - SAMPLE_FULL_MS
+  const out = []
+  let bucket = null
+  for (const s of samples) {
+    const b = s.t < fullFrom ? Math.floor(s.t / SAMPLE_THIN_MS) : null
+    if (b !== null && b === bucket) out[out.length - 1] = s
+    else out.push(s)
+    bucket = b
+  }
+  return out.slice(-MAX_SAMPLES)
+}
+
 export function pruneStore(state, retentionDays) {
-  const cutoffTs = Date.now() - retentionDays * 86400000
+  const now = Date.now()
+  const cutoffTs = now - retentionDays * 86400000
+  // Was retentionDays for slots and samples too: a weekly baseline needs four
+  // closed windows plus the open one, and 30 days never holds five.
+  const quotaCutoff = now - Math.max(retentionDays, QUOTA_RETENTION_DAYS) * 86400000
   const cutoffDay = dayKey(cutoffTs)
   for (const day of Object.keys(state.days)) {
     if (day < cutoffDay) delete state.days[day]
   }
-  const cutoffSlot = slotKey(cutoffTs)
+  const cutoffSlot = slotKey(quotaCutoff)
   for (const k of Object.keys(state.slots)) {
     if (Number(k) < cutoffSlot) delete state.slots[k]
   }
@@ -160,7 +183,7 @@ export function pruneStore(state, retentionDays) {
     if (e.mtimeMs >= cutoffTs) files[f] = e
   }
   state.files = files
-  state.quota.samples = state.quota.samples.filter(s => s.t >= cutoffTs).slice(-4000)
+  state.quota.samples = thinSamples(state.quota.samples.filter(s => s.t >= quotaCutoff), now)
 
   let droppedSeen = 0
   for (const [id, day] of state._seen) {
@@ -188,6 +211,7 @@ export function saveStore(state) {
     prompts: state.prompts,
     sessions: state.sessions,
     quota: state.quota,
+    alerts: state.alerts,
     stats: state.stats,
   }
   const tmp = `${STORE_PATH}.tmp`
@@ -202,7 +226,7 @@ export function saveStore(state) {
 
 export function addQuotaSample(state, sample) {
   state.quota.samples.push(sample)
-  state.quota.samples = state.quota.samples.slice(-4000)
+  state.quota.samples = state.quota.samples.slice(-MAX_SAMPLES)
   state._dirty = true
 }
 

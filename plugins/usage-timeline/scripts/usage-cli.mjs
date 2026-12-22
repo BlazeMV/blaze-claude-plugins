@@ -100,7 +100,9 @@ export function parseUsageText(text, now = Date.now()) {
     const pct = parseFloat(m[3])
     const resetsAt = parseResetsAt(m[4], now)
     if (resetsAt == null) {
-      problems.push(`${key}: no reset time in "${line.trim().slice(0, 90)}"`)
+      // Was a problem: a window opens on its first message, so 0% has no reset to report.
+      if (pct === 0 && !m[4].trim()) windows.push({ key, label, percentUsed: 0, resetsAt: null })
+      else problems.push(`${key}: no reset time in "${line.trim().slice(0, 90)}"`)
       continue
     }
     // A wrong resetsAt is worse than no sample: calibration anchors on it and
@@ -115,6 +117,37 @@ export function parseUsageText(text, now = Date.now()) {
     throw new Error(problems.length ? problems.join('; ') : 'no "Current …: N% used" lines in /usage output')
   }
   return { windows, problems }
+}
+
+const cut = (s, n = 120) => String(s).trim().slice(0, n)
+
+export function parseUsageBreakdown(text) {
+  const periods = []
+  let cur = null
+  for (const raw of String(text).split('\n')) {
+    const line = raw.trim()
+    const head = /^Last\s+(\S+)\s*·\s*([\d,]+)\s+requests?\s*·\s*([\d,]+)\s+sessions?/i.exec(line)
+    if (head) {
+      cur = { period: cut(head[1], 12), requests: +head[2].replace(/,/g, ''), sessions: +head[3].replace(/,/g, ''), factors: [], top: [] }
+      periods.push(cur)
+      continue
+    }
+    if (!cur) continue
+    if (!line) { cur = null; continue }
+    const top = /^Top\s+([^:]+):\s*(.+)$/i.exec(line)
+    if (top) {
+      const items = top[2].split(/,\s+/).map(part => /^(.+?)\s+(\d+(?:\.\d+)?)%$/.exec(part.trim()))
+        .filter(Boolean).slice(0, 12).map(m => ({ name: cut(m[1], 80), pct: +m[2] }))
+      if (items.length && cur.top.length < 8) cur.top.push({ kind: cut(top[1], 24), items })
+      continue
+    }
+    const factor = /^(\d+(?:\.\d+)?)%\s+(.+)$/.exec(line)
+    if (factor && cur.factors.length < 12) {
+      const [what, ...rest] = factor[2].split(' · ')
+      cur.factors.push({ pct: +factor[1], text: cut(what), detail: cut(rest.join(' · ')) || null })
+    }
+  }
+  return periods.length ? periods.slice(0, 4) : null
 }
 
 function transcriptPath(sessionId, cwd) {
@@ -140,18 +173,21 @@ export async function sampleViaCli({ timeoutMs = 60000 } = {}) {
   const bin = claudeBin()
   let out
   try {
-    const r = await execFileP(bin, ['-p', '/usage', '--output-format', 'json'], {
+    const run = execFileP(bin, ['-p', '/usage', '--output-format', 'json'], {
       cwd: SAMPLER_DIR,
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
       env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: 'usage-timeline-sampler' },
     })
-    out = r.stdout
+    // Left open, claude waits 3s for piped input and warns on stderr.
+    run.child.stdin?.end()
+    out = (await run).stdout
   } catch (err) {
-    const reason = (err.stderr || '').toString().trim()
-      || (err.killed ? `no answer in ${Math.round(timeoutMs / 1000)}s` : '')
-      || (err.code != null ? `exit ${err.code}` : err.message)
-    throw new Error(`${bin} -p /usage failed: ${reason.slice(0, 200)}`)
+    const stderr = (err.stderr || '').toString().trim()
+    const why = err.killed ? `no answer in ${Math.round(timeoutMs / 1000)}s`
+      : typeof err.code === 'number' ? `exit ${err.code}` : err.message
+    // Was stderr alone, where a warning hid whether it timed out or exited.
+    throw new Error(`${bin} -p /usage failed: ${(stderr ? `${why}: ${stderr}` : why).slice(0, 200)}`)
   }
 
   let envelope
@@ -164,7 +200,7 @@ export async function sampleViaCli({ timeoutMs = 60000 } = {}) {
 
   const { windows, problems } = parseUsageText(envelope.result || '')
   return {
-    body: { source: 'cli', plan: { status: 'ok', plan: null, windows } },
+    body: { source: 'cli', plan: { status: 'ok', plan: null, windows }, breakdown: parseUsageBreakdown(envelope.result || '') },
     problems,
   }
 }

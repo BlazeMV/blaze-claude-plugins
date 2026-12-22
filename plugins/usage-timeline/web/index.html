@@ -37,10 +37,13 @@ svg{display:block;width:100%;height:auto}
 .sw{display:inline-block;width:10px;height:10px;border-radius:2px;vertical-align:-1px;margin-right:5px}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--grid)}
-th{background:var(--chip);font-weight:600;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em;cursor:pointer;user-select:none}
+th{background:var(--chip);white-space:nowrap;font-weight:600;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em;cursor:pointer;user-select:none}
 th:hover{color:var(--fg)}
-td.num{font-variant-numeric:tabular-nums;text-align:right}
-td.prompt{max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+td.num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+th.num{text-align:right}
+td.when{white-space:nowrap}
+td.proj{max-width:210px;overflow-wrap:anywhere}
+td.prompt{max-width:400px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 tr:hover{background:var(--chip)}
 .proj{color:var(--accent);font-size:11px}
 .origin{color:var(--muted);font-size:10px;border:1px solid var(--line);border-radius:3px;padding:0 3px;margin-left:5px;vertical-align:1px}
@@ -50,6 +53,23 @@ tr:hover{background:var(--chip)}
 .empty{padding:30px;text-align:center;color:var(--muted)}
 .toggle{float:right;font-size:11px;color:var(--muted);cursor:pointer;user-select:none}
 .toggle b{color:var(--fg)}
+.why{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:22px}
+.why h3{margin:0 0 8px;font-size:13px;font-weight:600}
+.why h3 span{color:var(--muted);font-weight:400;font-size:12px;margin-left:6px}
+.why .f{display:grid;grid-template-columns:44px 90px 1fr;gap:8px;align-items:center;padding:3px 0;font-size:13px}
+.why .f b{font-variant-numeric:tabular-nums;text-align:right;font-weight:600}
+.why .f i{display:block;height:6px;border-radius:3px;background:#22262d;overflow:hidden}
+.why .f i u{display:block;height:100%;background:var(--line1)}
+.why .f em{font-style:normal;color:var(--muted);font-size:12px;margin-left:6px}
+.why .top{display:grid;grid-template-columns:90px 1fr;gap:8px;margin-top:7px;font-size:12px}
+.why .top>span{color:var(--muted)}
+.why .top div span{display:inline-block;margin:0 10px 2px 0;white-space:nowrap}
+.why .top div span b{color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums;margin-left:4px}
+.scopebar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--grid);font-size:11px;color:var(--muted)}
+.scopebar .opt{cursor:pointer;user-select:none;padding:2px 9px;border:1px solid var(--grid);border-radius:10px}
+.scopebar .opt:hover{color:var(--fg)}
+.scopebar .opt.on{color:var(--fg);border-color:var(--line1)}
+.scopebar .count{margin-left:auto}
 </style></head>
 <body>
 <header id="header">
@@ -61,7 +81,7 @@ tr:hover{background:var(--chip)}
     <span class="stat">prompts <b id="s-prompts">—</b></span>
     <span class="stat">api calls <b id="s-calls">—</b></span>
     <span class="stat">agents <b id="s-agent">—</b></span>
-    <span class="stat">resets <b id="s-ends">—</b> (<b id="s-left">—</b> left)</span>
+    <span class="stat" id="s-reset-wrap">resets <b id="s-ends">—</b> (<b id="s-left">—</b> left)</span>
     <span class="stat" style="margin-left:auto;font-size:11px" id="s-updated">connecting…</span>
   </div>
   <div class="quota" id="quota"></div>
@@ -70,7 +90,7 @@ tr:hover{background:var(--chip)}
 </header>
 <main>
   <div class="panel">
-    <h2>Current 5h window</h2>
+    <h2 id="live-title">Current 5h window</h2>
     <div class="legend">
       <span><span class="sw" style="background:var(--line1)"></span><b id="lg-main">% of 5h limit (what it costs)</b></span>
       <span><span class="sw" style="background:var(--bad)"></span>limit</span>
@@ -80,12 +100,23 @@ tr:hover{background:var(--chip)}
     </div>
     <svg id="live" viewBox="0 0 1000 320"></svg>
   </div>
+  <div class="panel" id="week-panel" style="display:none">
+    <h2>Current week</h2>
+    <div class="legend" id="week-legend"></div>
+    <svg id="week" viewBox="0 0 1000 260"></svg>
+  </div>
   <div class="panel">
     <h2>Daily tokens <span class="toggle" id="group-toggle">group: <b>model</b></span></h2>
     <div class="legend" id="bar-legend"></div>
     <svg id="bars" viewBox="0 0 1000 260"></svg>
   </div>
+  <div class="panel" id="why-panel" style="display:none">
+    <h2>What's driving usage</h2>
+    <div class="legend" id="why-note"></div>
+    <div class="why" id="why"></div>
+  </div>
   <div class="panel" style="padding:0;overflow:hidden">
+    <div class="scopebar" id="scopebar"></div>
     <table id="ptable">
       <thead><tr>
         <th data-sort="ts">time</th>
@@ -93,6 +124,8 @@ tr:hover{background:var(--chip)}
         <th data-sort="project">project</th>
         <th data-sort="calls" class="num">calls</th>
         <th data-sort="total" class="num">tokens</th>
+        <th data-sort="pct5h" class="num">% 5h</th>
+        <th data-sort="pctWeek" class="num">% week</th>
       </tr></thead>
       <tbody id="tbody"></tbody>
     </table>
@@ -109,6 +142,7 @@ const header = document.getElementById('header')
 const GROUPINGS = ['model', 'project', 'type']
 const TYPE_KEYS = [['cache read', 'read'], ['cache write', 'cw'], ['output', 'out'], ['input', 'in']]
 let D = null, sortKey = 'ts', sortDesc = true, grouping = 'model'
+let scope = { kind: 'window' }, hist = null, histSeq = 0
 
 function el(name, attrs, parent) {
   const e = document.createElementNS(SVGNS, name)
@@ -153,7 +187,7 @@ function renderHeader() {
   const L = D.live
   const fh = fiveHour()
   const pctEl = document.getElementById('s-pct')
-  pctEl.textContent = fh ? fmtPct(L.pctNow ?? fh.pct) : '—'
+  pctEl.textContent = fh?.idle ? 'idle' : fh ? fmtPct(L.pctNow ?? fh.pct) : '—'
   pctEl.style.color = (L.pctNow ?? 0) >= 85 ? 'var(--bad)' : (L.pctNow ?? 0) >= 60 ? 'var(--warn)' : 'var(--accent)'
   const etaEl = document.getElementById('s-eta')
   const etaWrap = document.getElementById('s-eta-wrap')
@@ -172,6 +206,7 @@ function renderHeader() {
   document.getElementById('s-prompts').textContent = L.promptCount
   document.getElementById('s-calls').textContent = L.calls
   document.getElementById('s-agent').textContent = L.total ? Math.round(L.agentTotal / L.total * 100) + '%' : '—'
+  document.getElementById('s-reset-wrap').style.display = fh?.idle ? 'none' : ''
   document.getElementById('s-ends').textContent = fmtClock(D.window.end)
   document.getElementById('s-left').textContent = fmtDur(D.window.end - D.generatedAt)
   document.getElementById('s-updated').textContent = 'updated ' + fmtClock(D.generatedAt)
@@ -200,10 +235,16 @@ function renderHeader() {
       div.appendChild(lbl); div.appendChild(pct); div.appendChild(meter)
 
       const lines = []
-      if (w.estimated) lines.push(`${w.pct}% sampled ${fmtDur(D.generatedAt - w.sampledAt)} ago`)
+      if (w.idle) lines.push('opens on your next message')
+      if (w.rolled) lines.push(`new window since the sample ${fmtDur(D.generatedAt - w.sampledAt)} ago`)
+      else if (w.estimated) lines.push(`${w.pct}% sampled ${fmtDur(D.generatedAt - w.sampledAt)} ago`)
       if (w.offPct >= 0.3) lines.push(`~${fmtPct(w.offPct)} off-dashboard`)
       if (w.addedToday != null && w.addedToday >= 0.05) lines.push(`+${fmtPct(w.addedToday)} today`)
-      if (w.etaAt) lines.push(`full in ${fmtDur(w.etaAt - D.generatedAt)}`)
+      if (w.projHigh != null) {
+        if (w.projHigh > shown + 0.5) lines.push(`${fmtRange(w.projLow, w.projHigh)} by reset`)
+        if (w.etaAt) lines.push(`full in ${fmtDur(w.etaAt - D.generatedAt)} at ${w.fastPace}`)
+      }
+      else if (w.etaAt) lines.push(`full in ${fmtDur(w.etaAt - D.generatedAt)}`)
       else if (w.pctAtReset != null && w.pctAtReset > shown + 0.5) lines.push(`${fmtPct(w.pctAtReset)} by reset`)
       const resetsIn = w.resetsAt ? 'resets in ' + fmtDur(w.resetsAt - D.generatedAt) : null
       if (resetsIn) lines.push(resetsIn)
@@ -277,7 +318,8 @@ function renderLive() {
   clear(svg)
   const W = 1000, H = 320, PAD = { l: 62, r: 54, t: 16, b: 30 }
   const fh = fiveHour()
-  const pctMode = !!(fh && fh.slope)
+  const pctMode = !!(fh && fh.slope && !fh.idle)
+  document.getElementById('live-title').textContent = fh?.idle ? 'Last 5 hours (no open window)' : 'Current 5h window'
   document.getElementById('lg-main').textContent = pctMode ? '% of 5h limit (what it costs)' : 'cumulative tokens'
 
   const x0 = D.window.start, x1 = D.window.end
@@ -385,6 +427,139 @@ function renderLive() {
   }
 }
 
+function fmtRange(lo, hi) {
+  const a = Math.round(lo), b = Math.round(hi)
+  return a === b ? `${b}%` : `${a}–${b}%`
+}
+
+const WEEK_COLORS = ['#7aa2f7', '#bb9af7', '#7dcfff', '#e0af68']
+
+function renderWeek() {
+  const wk = D.weekly
+  document.getElementById('week-panel').style.display = wk ? '' : 'none'
+  if (!wk) return
+  const svg = document.getElementById('week')
+  clear(svg)
+  const W = 1000, H = 260, PAD = { l: 62, r: 16, t: 16, b: 30 }, TOP = 110
+  const x0 = wk.start, x1 = wk.end, now = D.generatedAt
+  const xs = ts => PAD.l + (ts - x0) / (x1 - x0) * (W - PAD.l - PAD.r)
+  const ys = v => H - PAD.b - v / TOP * (H - PAD.t - PAD.b)
+
+  const day = new Date(x0)
+  day.setHours(24, 0, 0, 0)
+  for (; day.getTime() < x1; day.setDate(day.getDate() + 1)) {
+    const x = xs(day.getTime())
+    el('line', { x1: x, y1: PAD.t, x2: x, y2: H - PAD.b, stroke: 'var(--grid)' }, svg)
+    el('text', { x: x + 4, y: H - PAD.b + 15, fill: 'var(--muted)', 'font-size': 10 }, svg)
+      .textContent = day.toLocaleDateString([], { weekday: 'short', day: 'numeric' })
+  }
+  for (const v of [0, 25, 50, 75, 100]) {
+    el('line', { x1: PAD.l, y1: ys(v), x2: W - PAD.r, y2: ys(v), stroke: v === 100 ? 'var(--bad)' : 'var(--grid)', 'stroke-width': v === 100 ? 1.5 : 1, 'stroke-dasharray': v === 100 ? '6,4' : '' }, svg)
+    el('text', { x: PAD.l - 6, y: ys(v) + 3, fill: 'var(--muted)', 'font-size': 10, 'text-anchor': 'end' }, svg).textContent = v + '%'
+  }
+  el('text', { x: PAD.l + 6, y: ys(100) - 5, fill: 'var(--bad)', 'font-size': 10 }, svg).textContent = 'weekly limit'
+
+  const legend = document.getElementById('week-legend')
+  clear(legend)
+  const shapes = wk.series.map((s, i) => {
+    const color = WEEK_COLORS[i % WEEK_COLORS.length]
+    const xN = xs(Math.min(now, s.end))
+    const open = s.low != null && now < s.end
+    const hi = s.etaAt ? [s.etaAt, 100] : [s.end, s.high]
+    const lo = s.etaLateAt ? [s.etaLateAt, 100] : [s.end, s.low]
+    if (open) {
+      const corners = [[now, s.pctNow], hi]
+      if (s.etaAt) corners.push([lo[0], 100])
+      if (!s.etaLateAt) corners.push(lo)
+      el('path', { d: 'M' + corners.map(([t, v]) => `${xs(t)},${ys(v)}`).join(' L') + ' Z', fill: color, 'fill-opacity': 0.13, stroke: 'none' }, svg)
+      for (const [t, v] of [hi, lo]) {
+        el('path', { d: `M${xN},${ys(s.pctNow)} L${xs(t)},${ys(v)}`, fill: 'none', stroke: color, 'stroke-width': 1.3, 'stroke-dasharray': '5,4' }, svg)
+        el('circle', { cx: xs(t), cy: ys(v), r: 3, fill: color }, svg)
+      }
+    }
+    let d = `M${xs(s.start)},${ys(0)} `
+    for (const [t, pct] of s.points) d += `L${xs(t)},${ys(pct)} `
+    el('path', { d: d + `L${xN},${ys(s.pctNow)}`, fill: 'none', stroke: color, 'stroke-width': 2 }, svg)
+    el('circle', { cx: xN, cy: ys(s.pctNow), r: 3.5, fill: color }, svg)
+
+    const item = document.createElement('span')
+    const sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = color
+    const name = document.createElement('b'); name.textContent = s.label.replace(/^Weekly\s*·\s*/, '')
+    item.appendChild(sw); item.appendChild(name)
+    item.appendChild(document.createTextNode(` ${fmtPct(s.pctNow)}` + (open ? ` → ${fmtRange(s.low, s.high)} by reset` : '')))
+    legend.appendChild(item)
+    return { s, color, open, hi, lo }
+  })
+  const note = document.createElement('span')
+  note.textContent = 'band: 7-day average pace to last-24h pace'
+  legend.appendChild(note)
+
+  const xNow = xs(now)
+  el('line', { x1: xNow, y1: PAD.t, x2: xNow, y2: H - PAD.b, stroke: 'var(--warn)', 'stroke-width': 1 }, svg)
+
+  const along = (a, b, t) => a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, (t - a[0]) / Math.max(1, b[0] - a[0])))
+  const valueAt = ({ s, open, hi, lo }, t) => {
+    if (t > now) return open ? fmtRange(along([now, s.pctNow], lo, t), along([now, s.pctNow], hi, t)) : null
+    const line = [[s.start, 0], ...s.points, [now, s.pctNow]]
+    let i = 0
+    while (i < line.length - 2 && line[i + 1][0] <= t) i++
+    return t < s.start ? null : fmtPct(along(line[i], line[i + 1], t))
+  }
+  const hit = el('rect', { x: PAD.l, y: PAD.t, width: W - PAD.l - PAD.r, height: H - PAD.t - PAD.b, fill: 'transparent' }, svg)
+  hit.addEventListener('mousemove', e => {
+    const box = svg.getBoundingClientRect()
+    const t = x0 + ((e.clientX - box.left) / box.width * W - PAD.l) / (W - PAD.l - PAD.r) * (x1 - x0)
+    const rows = shapes.map(sh => [sh, valueAt(sh, t)]).filter(r => r[1] != null)
+    showTip(e, [
+      { bold: true, text: new Date(t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) + (t > now ? ' · projected' : '') },
+      ...rows.map(([sh, v]) => ({ color: sh.color, text: `${sh.s.label.replace(/^Weekly\s*·\s*/, '')} ${v}` })),
+    ])
+  })
+  hit.addEventListener('mouseleave', hideTip)
+}
+
+function renderWhy() {
+  const b = D.breakdown
+  const panel = document.getElementById('why-panel')
+  panel.style.display = b ? '' : 'none'
+  if (!b) return
+  document.getElementById('why-note').textContent =
+    `From /usage ${fmtDur(D.generatedAt - b.t)} ago · approximate · sessions on this machine only · shares overlap, so they do not add to 100%`
+  if (panel.dataset.t === String(b.t)) return
+  panel.dataset.t = b.t
+  const root = document.getElementById('why')
+  clear(root)
+  const add = (parent, tag, text, cls) => {
+    const e = document.createElement(tag)
+    if (cls) e.className = cls
+    if (text != null) e.textContent = text
+    parent.appendChild(e)
+    return e
+  }
+  for (const p of b.periods) {
+    const col = add(root, 'div')
+    const h = add(col, 'h3', `Last ${p.period}`)
+    add(h, 'span', `${p.requests.toLocaleString()} requests · ${p.sessions.toLocaleString()} sessions`)
+    for (const f of p.factors) {
+      const row = add(col, 'div', null, 'f')
+      add(row, 'b', `${f.pct}%`)
+      add(add(row, 'i'), 'u').style.width = Math.min(100, f.pct) + '%'
+      const what = add(row, 'span', f.text)
+      if (f.detail) add(what, 'em', f.detail)
+    }
+    for (const t of p.top) {
+      const row = add(col, 'div', null, 'top')
+      add(row, 'span', t.kind[0].toUpperCase() + t.kind.slice(1))
+      const list = add(row, 'div')
+      for (const it of t.items) add(add(list, 'span', it.name), 'b', `${it.pct}%`)
+    }
+  }
+}
+
+function originLabel(o) {
+  return o === 'sdk' ? 'claude -p' : o === 'host_synthetic' ? 'session' : o
+}
+
 function promptTip(p) {
   const t = p.tok
   const models = Object.entries(p.models || {}).sort((a, b) => b[1] - a[1])
@@ -392,7 +567,7 @@ function promptTip(p) {
   const cost = (p.cost || []).filter(c => c.pct >= 0.005)
     .map(c => `${c.label}: ${c.pct < 1 ? c.pct.toFixed(2) : c.pct.toFixed(1)}%`)
   return [
-    { bold: true, text: new Date(p.ts).toLocaleTimeString() + ' · ' + p.project + (p.origin && p.origin !== 'human' ? ` · ${p.origin === 'sdk' ? 'claude -p' : p.origin}` : '') },
+    { bold: true, text: new Date(p.ts).toLocaleTimeString() + ' · ' + p.project + (p.origin && p.origin !== 'human' ? ` · ${originLabel(p.origin)}` : '') },
     { text: '' }, { text: p.text }, { text: '' },
     ...(cost.length ? [{ color: '#e0af68', text: 'cost of limits — ' + cost.join(' · ') }] : []),
     { color: '#888', text: `${fmtTok(p.total)} tokens · ${p.calls} calls` + (p.agentCalls ? ` (${p.agentCalls} agent)` : '') },
@@ -457,7 +632,9 @@ function renderBars() {
     } else if (d.total) {
       el('rect', { x: x + 1, y: ys(d.total), width: Math.max(1, bw - 2), height: ys(0) - ys(d.total), fill: PALETTE[0] }, svg)
     }
-    const hit = el('rect', { x, y: PAD.t, width: bw, height: H - PAD.t - PAD.b, fill: 'transparent', style: 'cursor:pointer' }, svg)
+    const picked = scope.kind === 'day' && scope.day === d.day
+    const hit = el('rect', { x, y: PAD.t, width: bw, height: H - PAD.t - PAD.b, fill: picked ? 'rgba(122,162,247,.12)' : 'transparent', style: 'cursor:pointer' }, svg)
+    hit.addEventListener('click', () => setScope({ kind: 'day', day: d.day }))
     hit.addEventListener('mouseenter', e => showTip(e, [
       { bold: true, text: d.day },
       { text: `${fmtTok(d.total)} tokens · ${d.calls} calls · ${d.prompts} prompts` },
@@ -476,43 +653,138 @@ function renderBars() {
     .textContent = `${D.retentionDays}d total ${fmtTok(D.month.total)} · 7d ${fmtTok(D.week.total)}`
 }
 
+const ROW_CAP = 300
+const SCOPES = [['window', 'this window'], ['today', 'today'], ['week', 'this week']]
+
+function scopeRange() {
+  const now = D.generatedAt
+  if (scope.kind === 'today') return [new Date(now).setHours(0, 0, 0, 0), now + 60000]
+  if (scope.kind === 'week') return [D.weekly ? D.weekly.start : now - 7 * 86400000, now + 60000]
+  if (scope.kind === 'day') {
+    const [y, m, d] = scope.day.split('-').map(Number)
+    return [new Date(y, m - 1, d).getTime(), new Date(y, m - 1, d + 1).getTime()]
+  }
+  return null
+}
+
+async function loadHistory() {
+  const range = scopeRange()
+  if (!range) return
+  const seq = ++histSeq
+  let body
+  try { body = await (await fetch(`/prompts?from=${range[0]}&to=${range[1]}`)).json() } catch { body = { failed: true } }
+  if (seq !== histSeq) return
+  hist = { ...body, prompts: body.prompts || [], loadedAt: Date.now() }
+  renderTable()
+}
+
+function setScope(next) {
+  scope = next
+  hist = null
+  histSeq++
+  sortKey = next.kind === 'window' ? 'ts' : 'pct5h'
+  sortDesc = true
+  renderBars()
+  renderTable()
+  loadHistory()
+}
+
+function renderScopebar(shown, total) {
+  const bar = document.getElementById('scopebar')
+  const sig = [scope.kind, scope.day, shown, total].join('|')
+  if (bar.dataset.sig === sig) return
+  bar.dataset.sig = sig
+  clear(bar)
+  const opts = scope.kind === 'day' ? [...SCOPES, ['day', scope.day]] : SCOPES
+  for (const [kind, label] of opts) {
+    const o = document.createElement('span')
+    o.className = 'opt' + (scope.kind === kind ? ' on' : '')
+    o.textContent = label
+    if (kind !== 'day') o.addEventListener('click', () => setScope({ kind }))
+    bar.appendChild(o)
+  }
+  const hint = document.createElement('span')
+  hint.textContent = scope.kind === 'day' ? '' : 'or click a day in the chart above'
+  bar.appendChild(hint)
+  const count = document.createElement('span')
+  count.className = 'count'
+  count.textContent = shown < total ? `top ${shown} of ${total} prompts` : `${total} prompt${total === 1 ? '' : 's'}`
+  bar.appendChild(count)
+}
+
+function fmtCost(v) {
+  if (v == null) return '—'
+  return (v < 1 ? v.toFixed(2) : v.toFixed(1)) + '%'
+}
+
 function renderTable() {
-  const rows = D.live.prompts.slice()
-  document.getElementById('pempty').style.display = rows.length ? 'none' : ''
-  rows.sort((a, b) => {
+  const live = scope.kind === 'window'
+  const all = (live ? D.live.prompts : hist?.prompts || []).slice()
+  const empty = document.getElementById('pempty')
+  empty.style.display = all.length ? 'none' : ''
+  empty.textContent = live ? 'no prompts in this window yet'
+    : !hist ? 'loading…'
+    : hist.failed ? 'history could not be loaded from the server'
+    : 'no prompts in this range'
+  all.sort((a, b) => {
     const va = a[sortKey], vb = b[sortKey]
-    if (typeof va === 'number') return sortDesc ? vb - va : va - vb
+    if (typeof va === 'number' || typeof vb === 'number') return sortDesc ? (vb ?? -1) - (va ?? -1) : (va ?? -1) - (vb ?? -1)
     return sortDesc ? String(vb).localeCompare(String(va)) : String(va).localeCompare(String(vb))
   })
+  const rows = all.slice(0, ROW_CAP)
+  renderScopebar(rows.length, live ? all.length : hist?.count ?? 0)
   const max = Math.max(1, ...rows.map(p => p.total))
-  clear(tbody)
-  for (const p of rows) {
-    const tr = document.createElement('tr')
-    const td = (txt, cls) => { const e = document.createElement('td'); if (cls) e.className = cls; e.textContent = txt; tr.appendChild(e); return e }
-    td(new Date(p.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }))
-    const cell = td(p.text, 'prompt')
-    cell.title = p.text
-    if (p.origin && p.origin !== 'human') {
-      const tag = document.createElement('span'); tag.className = 'origin'
-      tag.textContent = p.origin === 'sdk' ? 'claude -p' : p.origin
-      cell.appendChild(tag)
+  const kept = new Set()
+  rows.forEach((p, i) => {
+    const key = `${p.ts}|${p.project}|${p.text.slice(0, 40)}`
+    let tr = rowEls.get(key)
+    if (!tr) {
+      tr = document.createElement('tr')
+      const row = tr
+      row.addEventListener('mouseenter', e => showTip(e, promptTip(row._p)))
+      row.addEventListener('mouseleave', hideTip)
+      rowEls.set(key, tr)
     }
-    td(p.project, 'proj')
-    const calls = td(String(p.calls), 'num')
-    if (p.agentCalls) {
-      const span = document.createElement('span'); span.className = 'agent'; span.textContent = ` +${p.agentCalls}`
-      calls.appendChild(span)
-    }
-    const tt = document.createElement('td'); tt.className = 'num'
-    const bar = document.createElement('span'); bar.className = 'bar'
-    bar.style.width = (p.total / max * 70).toFixed(0) + 'px'
-    tt.appendChild(bar)
-    tt.appendChild(document.createTextNode(fmtTok(p.total)))
-    tr.appendChild(tt)
-    tr.addEventListener('mouseenter', e => showTip(e, promptTip(p)))
-    tr.addEventListener('mouseleave', hideTip)
-    tbody.appendChild(tr)
+    // Rows were rebuilt on every push, which dropped the hover and tooltip under the cursor.
+    const sig = [scope.kind, p.calls, p.agentCalls, p.total, p.pct5h, p.pctWeek, max].join('|')
+    tr._p = p
+    if (tr._sig !== sig) { tr._sig = sig; fillRow(tr, p, max) }
+    if (tbody.children[i] !== tr) tbody.insertBefore(tr, tbody.children[i] || null)
+    kept.add(key)
+  })
+  while (tbody.children.length > rows.length) tbody.lastChild.remove()
+  for (const key of rowEls.keys()) if (!kept.has(key)) rowEls.delete(key)
+}
+
+const rowEls = new Map()
+
+function fillRow(tr, p, max) {
+  clear(tr)
+  const td = (txt, cls) => { const e = document.createElement('td'); if (cls) e.className = cls; e.textContent = txt; tr.appendChild(e); return e }
+  const at = new Date(p.ts)
+  const clock = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  td(scope.kind === 'week' ? `${at.toLocaleDateString([], { weekday: 'short' })} ${clock}` : clock, 'when')
+  const cell = td(p.text, 'prompt')
+  cell.title = p.text
+  if (p.origin && p.origin !== 'human') {
+    const tag = document.createElement('span'); tag.className = 'origin'
+    tag.textContent = originLabel(p.origin)
+    cell.appendChild(tag)
   }
+  td(p.project, 'proj')
+  const calls = td(String(p.calls), 'num')
+  if (p.agentCalls) {
+    const span = document.createElement('span'); span.className = 'agent'; span.textContent = ` +${p.agentCalls}`
+    calls.appendChild(span)
+  }
+  const tt = document.createElement('td'); tt.className = 'num'
+  const bar = document.createElement('span'); bar.className = 'bar'
+  bar.style.width = (p.total / max * 70).toFixed(0) + 'px'
+  tt.appendChild(bar)
+  tt.appendChild(document.createTextNode(fmtTok(p.total)))
+  tr.appendChild(tt)
+  td(fmtCost(p.pct5h), 'num')
+  td(fmtCost(p.pctWeek), 'num')
 }
 
 document.querySelectorAll('#ptable th').forEach(th => {
@@ -531,7 +803,9 @@ document.getElementById('group-toggle').addEventListener('click', () => {
 function apply(snap) {
   D = snap
   if (!D || !D.window) { document.getElementById('s-updated').textContent = 'no data'; return }
-  renderHeader(); renderLive(); renderBars(); renderTable()
+  renderHeader(); renderLive(); renderWeek(); renderBars(); renderWhy()
+  if (scope.kind === 'window') renderTable()
+  else if (scope.kind !== 'day' && Date.now() - (hist?.loadedAt || 0) > 30000) loadHistory()
 }
 
 let es

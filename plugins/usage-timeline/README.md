@@ -63,6 +63,12 @@ Server starts, browser opens. The first run backfills 30 days of transcripts; th
 | `retention_days` | `30` | How much history to keep and index |
 | `scan_bytes_per_pass` | `50331648` | Backfill throughput cap per tick, so the server stays responsive |
 | `prompt_text_chars` | `200` | Prompt text kept per row |
+| `alerts.enabled` | `false` | Desktop notifications for the limits below (macOS, or Linux with `notify-send`) |
+| `alerts.five_hour_pct` | `[80, 95]` | Notify when the 5-hour limit crosses each level, once per window |
+| `alerts.five_hour_early_minutes` | `30` | Notify when the current pace fills the 5-hour limit at least this long before its reset; `0` turns it off |
+| `alerts.five_hour_early_from_pct` | `40` | Ignore that pace warning below this level |
+| `alerts.weekly_pct` | `[75, 90]` | Same as `five_hour_pct`, for each weekly limit, from sampled values only |
+| `alerts.reset_after_pct` | `80` | Notify when a 5-hour window that reached this level resets; `0` turns it off |
 
 State lives in `~/.cache/usage-timeline/`: `store.json` (rollups, prompts, quota samples, file offsets), `seen.tsv` (dedupe ids), `token` (ingest secret). Delete the directory to force a clean rebuild.
 
