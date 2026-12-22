@@ -14,4 +14,4 @@ Take one quota sample and post it. Do not start the server and do not open a bro
 
 3. Report the percentages in one line, e.g. `5h 38% · weekly 49% · Fable 58%`.
 
-Two samples inside the same 5-hour window let the dashboard calibrate from the delta between them, which is far more accurate than a single sample. So running this twice in a window is worth more than running it twice a day.
+The server already samples on its own every `auto_sample_minutes`. This command is for a fresh reading right now, and it is the only source of usage credits.
